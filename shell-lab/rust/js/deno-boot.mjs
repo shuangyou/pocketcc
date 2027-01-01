@@ -702,11 +702,15 @@ function m4Summary() {
   };
 }
 
-// rAF driver
+// rAF driver: 加载/boot 期 60Hz，进入 Home 后降到 10Hz 常驻（本宿主无 Chrome 标签页挂起问题，纯为省 CPU）
+// 待帧定时器在申请时按当前档位排期：进入 Home 前已在飞的帧最多再等 16ms，之后新帧统一走 100ms。
+const FRAME_MS_LOADING = 16;
+const FRAME_MS_HOME = 100;
 let rafSeq = 1;
 const rafTimers = new Map();
 G.requestAnimationFrame = (cb) => {
   const id = rafSeq++;
+  const interval = m4.homeAt ? FRAME_MS_HOME : FRAME_MS_LOADING;
   const t = setTimeout(() => {
     rafTimers.delete(id);
     const t0 = nowMs();
@@ -717,7 +721,7 @@ G.requestAnimationFrame = (cb) => {
     }
     const dur = nowMs() - t0;
     if (m4.frames.length < 20000) m4.frames.push(dur);
-  }, 16);
+  }, interval);
   rafTimers.set(id, t);
   return id;
 };
@@ -859,6 +863,7 @@ setInterval(() => {
     if (sc && sc.name === 'Home') {
       m4.homeAt = nowMs();
       hostMsg('[m4] home reached at ' + Math.round(m4.homeAt) + 'ms');
+      hostMsg('[raf] home reached: frame interval -> ' + FRAME_MS_HOME + 'ms (10Hz)');
     }
   } catch (e) {}
 }, 200);
