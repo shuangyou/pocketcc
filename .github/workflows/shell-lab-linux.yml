@@ -1,7 +1,8 @@
-name: Shell Lab Linux Build
+name: Shell Lab Build
 
-# 在 GitHub Actions（Linux x86_64）编译 Rust shell-host，并打包 deno-boot / pcc-sandbox / web 复用产物。
-# 产物 artifact：shell-host-linux-x64（可直接用于 Linux 容器/服务器；Windows 本地仍用 cargo build）
+# 在 GitHub Actions 编译 Rust 管理端 pocketcc-cockpit + 游戏壳 shell-host（Linux / Windows x64），
+# 并自动编译管理页所需 web/esbuild 产物后打包 artifact：
+#   shell-host-linux-x64 / shell-host-windows-x64
 on:
   workflow_dispatch:
   push:
@@ -9,6 +10,8 @@ on:
       - 'shell-lab/rust/**'
       - 'shell-lab/scripts/build-*.mjs'
       - 'shell-lab/scripts/lib/**'
+      - 'shell-lab/scripts/pack-rust.mjs'
+      - 'shell-lab/web/**'
       - 'extension/src/**'
       - '.github/workflows/shell-lab-linux.yml'
 
@@ -17,7 +20,15 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: shell-host-linux-x64
+          - os: windows-latest
+            name: shell-host-windows-x64
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,26 +45,19 @@ jobs:
           key: ${{ runner.os }}-shell-host-${{ hashFiles('shell-lab/rust/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-shell-host-
-      - name: Build web / headless artifacts
-        working-directory: .
+      - name: Build management web / headless artifacts
         run: |
           npm ci --no-audit --no-fund
           node shell-lab/rust/build-boot.mjs
           node shell-lab/scripts/build-all.mjs
-      - name: Build Rust shell-host (release)
-        run: cargo build --release --manifest-path shell-lab/rust/Cargo.toml
+      - name: Verify management page JS assets (panel.js / panel-bridge-host.js 等)
+        run: node shell-lab/scripts/pack-rust.mjs --check-only
+      - name: Build Rust binaries (pocketcc-cockpit + shell-host)
+        run: cargo build --release --manifest-path shell-lab/rust/Cargo.toml --bins
       - name: Pack artifact
-        run: |
-          mkdir -p dist/shell-host-linux-x64/build/web
-          cp shell-lab/rust/target/release/shell-host dist/shell-host-linux-x64/shell-host
-          cp shell-lab/rust/target/release/pocketcc-cockpit dist/shell-host-linux-x64/pocketcc-cockpit
-          cp shell-lab/rust/build/deno-boot.js dist/shell-host-linux-x64/build/deno-boot.js
-          cp shell-lab/build/pcc-sandbox.js dist/shell-host-linux-x64/build/pcc-sandbox.js
-          cp -r shell-lab/build/web/. dist/shell-host-linux-x64/build/web/
-          cp shell-lab/build/build-info.json dist/shell-host-linux-x64/build/
-          ls -lh dist/shell-host-linux-x64/shell-host
+        run: node shell-lab/scripts/pack-rust.mjs --name ${{ matrix.name }}
       - uses: actions/upload-artifact@v4
         with:
-          name: shell-host-linux-x64
-          path: dist/shell-host-linux-x64/
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.name }}/
           retention-days: 14
