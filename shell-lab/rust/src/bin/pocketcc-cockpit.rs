@@ -133,6 +133,10 @@ fn default_root() -> PathBuf {
             if p.file_name().map(|n| n == "shell-lab").unwrap_or(false) {
                 return p;
             }
+            // 解压后的发布包目录（含 build/pcc-sandbox.js）：无论从哪个 cwd 启动都以 exe 所在目录为根
+            if dir.join("build").join("pcc-sandbox.js").exists() {
+                return dir.to_path_buf();
+            }
         }
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))

@@ -39,9 +39,17 @@ fn op_host_log(#[string] text: String, is_err: bool) {
     }
 }
 
+fn curl_bin() -> &'static str {
+    if cfg!(windows) {
+        "curl.exe"
+    } else {
+        "curl"
+    }
+}
+
 #[op2(fast)]
 fn op_host_curl(#[string] url: String, #[string] out_path: String) -> f64 {
-    let cmd_out = std::process::Command::new("curl.exe")
+    let cmd_out = std::process::Command::new(curl_bin())
         .arg("-s")
         .arg("-L")
         .arg("--max-time")
@@ -513,7 +521,7 @@ fn verify_ecdsa(ver: &str, sha: &str, sig_b64: &str, pubkey_b64: &str) -> bool {
 }
 
 fn curl_fetch(url: &str, out_path: &str, max_time: u32) -> Result<u16, String> {
-    let out = std::process::Command::new("curl.exe")
+    let out = std::process::Command::new(curl_bin())
         .arg("-s")
         .arg("-L")
         .arg("--max-time")
@@ -768,7 +776,7 @@ fn op_host_dashcam_post(port: u32, #[string] path: String, #[string] headers_jso
     if std::fs::write(&tmp_body, body.as_bytes()).is_err() {
         return 0.0;
     }
-    let mut cmd = std::process::Command::new("curl.exe");
+    let mut cmd = std::process::Command::new(curl_bin());
     cmd.arg("-s").arg("-L").arg("--max-time").arg("10");
     cmd.arg("-X").arg("POST");
     if let Ok(v) = serde_json::from_str::<Value>(&headers_json) {

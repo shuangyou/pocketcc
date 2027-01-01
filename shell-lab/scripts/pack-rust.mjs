@@ -63,7 +63,10 @@ if (missingBins.length) {
 
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(join(outDir, 'build', 'web'), { recursive: true });
+mkdirSync(join(outDir, 'rust', 'build'), { recursive: true });
 for (const bin of bins) cpSync(bin, join(outDir, bin.split(/[\\/]/).pop()));
+cpSync(join(SHELL, 'rust', 'build', 'deno-boot.js'), join(outDir, 'rust', 'build', 'deno-boot.js'));
+// 兼容旧布局：同时保留 build/deno-boot.js
 cpSync(join(SHELL, 'rust', 'build', 'deno-boot.js'), join(outDir, 'build', 'deno-boot.js'));
 cpSync(join(SHELL, 'build', 'pcc-sandbox.js'), join(outDir, 'build', 'pcc-sandbox.js'));
 cpSync(join(SHELL, 'build', 'web'), join(outDir, 'build', 'web'), { recursive: true });
