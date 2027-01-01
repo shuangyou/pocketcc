@@ -140,6 +140,7 @@ function spawnManagedInstance(alias, port, body) {
     String(port),
     '--run-ms',
     String(body && Number.isFinite(Number(body.runMs)) ? Number(body.runMs) : 0),
+    ...frameArgs(),
   ];
   const updateUrl = (body && body.updateUrl) || updateUrlOpt;
   if (updateUrl) args.push('--update-url', String(updateUrl));
@@ -171,6 +172,63 @@ process.on('exit', () => {
   }
 });
 const webStorePath = join(accountsDir, '_web-storage.json');
+const frameConfigPath = join(accountsDir, '_frame-config.json');
+const DEFAULT_FRAME_CONFIG = { loginHz: 60, runHz: 5, idleHz: 2 };
+function clampFrameHz(v, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(1, Math.min(60, Math.round(n * 10) / 10));
+}
+function loadFrameConfig() {
+  let o = {};
+  try {
+    if (existsSync(frameConfigPath)) o = JSON.parse(readFileSync(frameConfigPath, 'utf8')) || {};
+  } catch (e) {}
+  return {
+    loginHz: clampFrameHz(o.loginHz, DEFAULT_FRAME_CONFIG.loginHz),
+    runHz: clampFrameHz(o.runHz, DEFAULT_FRAME_CONFIG.runHz),
+    idleHz: clampFrameHz(o.idleHz, DEFAULT_FRAME_CONFIG.idleHz),
+  };
+}
+function saveFrameConfig(cfg) {
+  mkdirSync(accountsDir, { recursive: true });
+  writeFileSync(frameConfigPath, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+}
+function frameArgs() {
+  const c = loadFrameConfig();
+  return [
+    '--frame-login-hz',
+    String(c.loginHz),
+    '--frame-run-hz',
+    String(c.runHz),
+    '--frame-idle-hz',
+    String(c.idleHz),
+  ];
+}
+async function pushFrameConfig(cfg) {
+  loadInstances();
+  const results = [];
+  for (const [alias, url] of Object.entries(instances)) {
+    try {
+      const r = await fetch(url + '/api/frame-config', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(cfg),
+        signal: AbortSignal.timeout(3000),
+      });
+      const j = await r.json().catch(() => null);
+      const ok = !!(r.ok && j && j.ok);
+      results.push({
+        alias,
+        ok,
+        error: ok ? undefined : (j && j.error) || 'HTTP ' + r.status,
+      });
+    } catch (e) {
+      results.push({ alias, ok: false, error: String((e && e.message) || e) });
+    }
+  }
+  return results;
+}
 
 function listStores() {
   if (!existsSync(accountsDir)) return [];
@@ -417,6 +475,7 @@ const server = http.createServer(async (req, res) => {
           String(port),
           '--run-ms',
           String(Number.isFinite(Number(body.runMs)) ? Number(body.runMs) : 0),
+          ...frameArgs(),
         ];
         const updateUrl = body.updateUrl || updateUrlOpt;
         if (updateUrl) args.push('--update-url', String(updateUrl));
@@ -568,6 +627,29 @@ const server = http.createServer(async (req, res) => {
         dir: UPDATES_DIR,
         pendingRestart: true,
       });
+    }
+    if (req.method === 'GET' && path === '/api/frame-config') {
+      return sendJson(res, 200, { ok: true, config: loadFrameConfig() });
+    }
+    if (req.method === 'POST' && path === '/api/frame-config') {
+      try {
+        const raw = await readBody(req);
+        const body = raw ? JSON.parse(raw) : {};
+        const src = body && body.config && typeof body.config === 'object' ? body.config : body;
+        const cur = loadFrameConfig();
+        const next = {
+          loginHz:
+            src && src.loginHz !== undefined ? clampFrameHz(src.loginHz, cur.loginHz) : cur.loginHz,
+          runHz: src && src.runHz !== undefined ? clampFrameHz(src.runHz, cur.runHz) : cur.runHz,
+          idleHz:
+            src && src.idleHz !== undefined ? clampFrameHz(src.idleHz, cur.idleHz) : cur.idleHz,
+        };
+        saveFrameConfig(next);
+        const applied = await pushFrameConfig(next);
+        return sendJson(res, 200, { ok: true, config: next, applied });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, error: String((e && e.message) || e) });
+      }
     }
     if (req.method === 'GET' && path === '/api/accounts') {
       return sendJson(res, 200, { accounts: listAccounts(accountsDir), accountsDir });

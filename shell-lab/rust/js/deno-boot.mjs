@@ -702,15 +702,77 @@ function m4Summary() {
   };
 }
 
-// rAF driver: 加载/boot 期 60Hz，进入 Home 后降到 10Hz 常驻（本宿主无 Chrome 标签页挂起问题，纯为省 CPU）
-// 待帧定时器在申请时按当前档位排期：进入 Home 前已在飞的帧最多再等 16ms，之后新帧统一走 100ms。
-const FRAME_MS_LOADING = 16;
-const FRAME_MS_HOME = 100;
+// rAF driver：三档帧率（登录态 / 运行态 / 空闲态），默认 60 / 5 / 2 Hz，可由 cockpit 首页动态调整。
+// 登录态=进入 Home 前；运行态=进入 Home 后；空闲态=Home 后 2 分钟无面板/配置类控制请求时自动降档。
+// 本宿主无 Chrome 标签页挂起问题，降档纯为省 CPU；待帧定时器按申请时档位排期。
+const FRAME_IDLE_AFTER_MS = 2 * 60 * 1000;
+function clampFrameHz(v, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(1, Math.min(60, Math.round(n * 10) / 10));
+}
+const frameCfg = {
+  loginHz: clampFrameHz(G.__hostFrameLoginHz, 60),
+  runHz: clampFrameHz(G.__hostFrameRunHz, 5),
+  idleHz: clampFrameHz(G.__hostFrameIdleHz, 2),
+};
+let lastControlActivityAt = nowMs();
+let lastFrameMode = '';
+function frameStateNow() {
+  let mode = 'login';
+  if (m4.homeAt) {
+    mode = nowMs() - lastControlActivityAt >= FRAME_IDLE_AFTER_MS ? 'idle' : 'run';
+  }
+  const hz =
+    mode === 'login' ? frameCfg.loginHz : mode === 'idle' ? frameCfg.idleHz : frameCfg.runHz;
+  return {
+    mode,
+    hz,
+    intervalMs: Math.max(1, Math.round(1000 / hz)),
+    idleAfterMs: FRAME_IDLE_AFTER_MS,
+  };
+}
+function rafIntervalMs() {
+  const st = frameStateNow();
+  if (st.mode !== lastFrameMode) {
+    lastFrameMode = st.mode;
+    hostMsg('[raf] mode=' + st.mode + ' hz=' + st.hz + ' interval=' + st.intervalMs + 'ms');
+  }
+  return st.intervalMs;
+}
+function frameConfigJson() {
+  const st = frameStateNow();
+  return {
+    ok: true,
+    config: { loginHz: frameCfg.loginHz, runHz: frameCfg.runHz, idleHz: frameCfg.idleHz },
+    mode: st.mode,
+    hz: st.hz,
+    intervalMs: st.intervalMs,
+    idleAfterMs: st.idleAfterMs,
+    idleRemainingMs:
+      m4.homeAt && st.mode !== 'idle'
+        ? Math.max(0, FRAME_IDLE_AFTER_MS - (nowMs() - lastControlActivityAt))
+        : 0,
+  };
+}
+function applyFrameConfig(input) {
+  if (!input || typeof input !== 'object') return { ok: false, error: 'config object required' };
+  const src = input.config && typeof input.config === 'object' ? input.config : input;
+  const next = {};
+  if (src.loginHz !== undefined) next.loginHz = clampFrameHz(src.loginHz, frameCfg.loginHz);
+  if (src.runHz !== undefined) next.runHz = clampFrameHz(src.runHz, frameCfg.runHz);
+  if (src.idleHz !== undefined) next.idleHz = clampFrameHz(src.idleHz, frameCfg.idleHz);
+  if (!Object.keys(next).length) return { ok: false, error: 'loginHz/runHz/idleHz required' };
+  Object.assign(frameCfg, next);
+  lastFrameMode = '';
+  hostMsg('[raf] frame-config updated ' + JSON.stringify(frameCfg));
+  return frameConfigJson();
+}
 let rafSeq = 1;
 const rafTimers = new Map();
 G.requestAnimationFrame = (cb) => {
   const id = rafSeq++;
-  const interval = m4.homeAt ? FRAME_MS_HOME : FRAME_MS_LOADING;
+  const interval = rafIntervalMs();
   const t = setTimeout(() => {
     rafTimers.delete(id);
     const t0 = nowMs();
@@ -862,8 +924,8 @@ setInterval(() => {
     const sc = G.cc && G.cc.director && G.cc.director.getScene();
     if (sc && sc.name === 'Home') {
       m4.homeAt = nowMs();
+      lastControlActivityAt = m4.homeAt;
       hostMsg('[m4] home reached at ' + Math.round(m4.homeAt) + 'ms');
-      hostMsg('[raf] home reached: frame interval -> ' + FRAME_MS_HOME + 'ms (10Hz)');
     }
   } catch (e) {}
 }, 200);
@@ -930,6 +992,10 @@ if (G.__hostControl) {
       return { status: 400, body: { ok: false, error: 'bad url' } };
     }
     const path = u.pathname;
+    // 状态/功能列表/更新状态轮询不算「面板操作」，避免总览页轮询把空闲态永远顶住
+    if (path !== '/api/status' && path !== '/api/features' && !path.startsWith('/api/update/')) {
+      lastControlActivityAt = nowMs();
+    }
     let body = {};
     if (req.body) {
       try {
@@ -937,6 +1003,14 @@ if (G.__hostControl) {
       } catch (e) {
         return { status: 400, body: { ok: false, error: 'bad json' } };
       }
+    }
+    if (path === '/api/frame-config') {
+      if (method === 'GET') return { status: 200, body: frameConfigJson() };
+      if (method === 'POST') {
+        const r = applyFrameConfig(body);
+        return { status: r.ok ? 200 : 400, body: r };
+      }
+      return { status: 405, body: { ok: false, error: 'method not allowed' } };
     }
     const lab = G.__pccSandbox && G.__pccSandbox.lab;
     if (method === 'GET' && path === '/api/status') {

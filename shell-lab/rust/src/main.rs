@@ -811,6 +811,18 @@ fn main() {
         std::env::var("PCC_UPDATE_PUBKEY").unwrap_or_else(|_| DEFAULT_UPDATE_PUBKEY.to_string());
     let mut opt_update_dir = format!("{}/updates", cwd_default);
     let mut opt_update_interval_ms: u64 = 4 * 60 * 60 * 1000;
+    let mut opt_frame_login_hz: f64 = std::env::var("PCC_FRAME_LOGIN_HZ")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(60.0);
+    let mut opt_frame_run_hz: f64 = std::env::var("PCC_FRAME_RUN_HZ")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(5.0);
+    let mut opt_frame_idle_hz: f64 = std::env::var("PCC_FRAME_IDLE_HZ")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(2.0);
     let channel = std::env::var("PCC_CHANNEL").unwrap_or_else(|_| "dev".to_string());
     let mut control_port: u16 = std::env::var("PCC_CONTROL_PORT")
         .ok()
@@ -891,6 +903,21 @@ fn main() {
             "--update-interval-ms" => {
                 if let Some(v) = take(&mut i) {
                     opt_update_interval_ms = v.parse().unwrap_or(opt_update_interval_ms);
+                }
+            }
+            "--frame-login-hz" => {
+                if let Some(v) = take(&mut i) {
+                    opt_frame_login_hz = v.parse().unwrap_or(opt_frame_login_hz);
+                }
+            }
+            "--frame-run-hz" => {
+                if let Some(v) = take(&mut i) {
+                    opt_frame_run_hz = v.parse().unwrap_or(opt_frame_run_hz);
+                }
+            }
+            "--frame-idle-hz" => {
+                if let Some(v) = take(&mut i) {
+                    opt_frame_idle_hz = v.parse().unwrap_or(opt_frame_idle_hz);
                 }
             }
             "--no-net" => opt_allow_net = false,
@@ -1082,6 +1109,9 @@ globalThis.__hostCredPath = '{}';
 globalThis.__hostAccountDir = '{}';
 globalThis.__hostPccPath = '{}';
 globalThis.__hostControl = {};
+globalThis.__hostFrameLoginHz = {};
+globalThis.__hostFrameRunHz = {};
+globalThis.__hostFrameIdleHz = {};
 "#,
             js_path(&opt_cache_dir),
             js_path(&opt_cwd),
@@ -1091,7 +1121,10 @@ globalThis.__hostControl = {};
             js_path(&cred_path),
             js_path(&account_dir),
             js_path(&opt_pcc_path),
-            control_port > 0
+            control_port > 0,
+            opt_frame_login_hz,
+            opt_frame_run_hz,
+            opt_frame_idle_hz
         ),
     )
     .expect("host init failed");

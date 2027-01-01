@@ -183,6 +183,21 @@
             font-size: 12px;
             max-width: 300px;
         }
+        .import-row label {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            color: var(--muted);
+        }
+        .frame-num {
+            width: 64px;
+            padding: 3px 6px;
+            border-radius: 6px;
+            border: 1px solid var(--line-strong);
+            background: rgba(0, 0, 0, 0.35);
+            color: var(--fg);
+            font: inherit;
+        }
     </style>
 </head>
 
@@ -201,6 +216,20 @@
         <button class="btn" id="refresh">刷新</button>
         <button class="btn" id="import-plugin">导入插件包</button>
         <span class="sub" id="summary">正在读取账号目录…</span>
+    </div>
+
+    <div class="import-box" id="frame-config-box">
+        <div>
+            帧率配置（Hz）：登录态 = 进入 Home 前；运行态 = 进入 Home 后；空闲态 = Home 后 2
+            分钟无面板/配置操作时自动降档。保存后写入配置并推送给运行中的实例，新启动实例自动继承。
+        </div>
+        <div class="import-row">
+            <label>登录态 <input class="frame-num" type="number" id="frame-login" min="1" max="60" step="1" value="60" /></label>
+            <label>运行态 <input class="frame-num" type="number" id="frame-run" min="1" max="60" step="1" value="5" /></label>
+            <label>空闲态 <input class="frame-num" type="number" id="frame-idle" min="1" max="60" step="1" value="2" /></label>
+            <button class="btn primary small" id="frame-save">保存并应用</button>
+            <span class="sub" id="frame-status"></span>
+        </div>
     </div>
 
     <div class="import-box" id="import-box" hidden>
