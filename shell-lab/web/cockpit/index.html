@@ -234,14 +234,13 @@
 
     <div class="import-box" id="import-box" hidden>
         <div>
-            导入官方 headless 插件包：选择 OSS/本地下载的 <code>headless.json</code> 与
-            <code>pocketcc-headless-*.js</code>（需通过官方 P-256 签名校验；导入后重启实例生效）。
+            导入官方 headless 插件包：选择包含 <code>headless.json</code> 与
+            <code>pocketcc-headless-*.js</code> 的文件夹（需通过官方 P-256 签名校验；导入后重启实例生效）。
             注意：Chrome 扩展的 remote.js / 扩展 zip 不能用于本沙箱。
         </div>
         <div class="import-row">
-            <input type="file" id="import-manifest" accept=".json,application/json" />
-            <input type="file" id="import-bundle" accept=".js,text/javascript" />
-            <button class="btn primary small" id="import-submit">导入</button>
+            <input type="file" id="import-folder" webkitdirectory directory multiple />
+            <button class="btn primary small" id="import-submit">导入文件夹</button>
             <button class="btn small" id="import-cancel">取消</button>
         </div>
         <div class="sub" id="import-status"></div>

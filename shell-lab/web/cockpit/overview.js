@@ -179,8 +179,7 @@
 
   var importBtn = document.getElementById('import-plugin');
   var importBox = document.getElementById('import-box');
-  var importManifest = document.getElementById('import-manifest');
-  var importBundle = document.getElementById('import-bundle');
+  var importFolder = document.getElementById('import-folder');
   var importSubmit = document.getElementById('import-submit');
   var importCancel = document.getElementById('import-cancel');
   var importStatus = document.getElementById('import-status');
@@ -192,6 +191,14 @@
         importStatus.className = 'sub';
       }
     });
+    if (importFolder) {
+      importFolder.addEventListener('change', function () {
+        var files = Array.from(importFolder.files || []);
+        if (!files.length) return;
+        importStatus.textContent = '已选择文件夹内 ' + files.length + ' 个文件';
+        importStatus.className = 'sub';
+      });
+    }
     if (importCancel) {
       importCancel.addEventListener('click', function () {
         importBox.hidden = true;
@@ -199,10 +206,12 @@
     }
     if (importSubmit) {
       importSubmit.addEventListener('click', async function () {
-        var mf = importManifest && importManifest.files && importManifest.files[0];
-        var bf = importBundle && importBundle.files && importBundle.files[0];
-        if (!mf || !bf) {
-          importStatus.textContent = '请同时选择 headless.json 与 pocketcc-headless-*.js';
+        var files = Array.from((importFolder && importFolder.files) || []);
+        var mf = files.find(function (f) {
+          return f.name.toLowerCase() === 'headless.json';
+        });
+        if (!mf) {
+          importStatus.textContent = '所选文件夹缺少 headless.json，请选择插件包所在文件夹';
           importStatus.className = 'sub err';
           return;
         }
@@ -211,13 +220,38 @@
         importStatus.className = 'sub';
         try {
           var manifestText = await mf.text();
-          var bundleText = await bf.text();
           var manifest;
           try {
             manifest = JSON.parse(manifestText);
           } catch (e) {
             throw new Error('headless.json 不是合法 JSON', { cause: e });
           }
+          var targetName = String((manifest && manifest.file) || '').trim();
+          var bf = null;
+          if (targetName) {
+            bf = files.find(function (f) {
+              var rel = String(f.webkitRelativePath || f.name);
+              return (
+                f.name === targetName ||
+                f.name.toLowerCase() === targetName.toLowerCase() ||
+                rel.toLowerCase().endsWith('/' + targetName.toLowerCase())
+              );
+            });
+          }
+          if (!bf) {
+            var jsCandidates = files.filter(function (f) {
+              return /^pocketcc-headless-.*\.js$/i.test(f.name);
+            });
+            if (jsCandidates.length === 1) bf = jsCandidates[0];
+          }
+          if (!bf) {
+            throw new Error(
+              '文件夹中缺少清单指定的插件文件：' +
+                (targetName || 'pocketcc-headless-*.js') +
+                '（请选择包含 headless.json 与对应 .js 的文件夹）',
+            );
+          }
+          var bundleText = await bf.text();
           var resp = await fetch('/api/update/import', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -226,7 +260,11 @@
           var j = await resp.json();
           if (!resp.ok || !j || !j.ok) throw new Error((j && j.error) || 'HTTP ' + resp.status);
           importStatus.textContent =
-            '已导入 v' + j.ver + '，重启对应账号实例后生效（当前运行中的实例仍用旧包）';
+            '已从文件夹导入 v' +
+            j.ver +
+            '（' +
+            bf.name +
+            '），重启对应账号实例后生效（当前运行中的实例仍用旧包）';
           importStatus.className = 'sub ok';
         } catch (e) {
           importStatus.textContent = '导入失败：' + String((e && e.message) || e);

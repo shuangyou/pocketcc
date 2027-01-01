@@ -22,7 +22,7 @@
 | dashcam 抓包程序复用 | ✅ 已实测 | 扩展 `net-collect`/`log-collect` + 共享 `core/dashcam-forward.js` 原样跑在沙箱；mock 接收器实测 5 批（ingest 2 批 14 行 / log 3 批 25 行）HTTP 200，真实 UID 头；Rust 接收端无需改动 |
 | 远程访问（非 127.0.0.1） | ✅ 已收口 | 浏览器只访问 cockpit 同源 `/instance-api/*`，由 cockpit 服务端反代到内部实例（`--instance-api`，默认 `127.0.0.1:8787`）；无需放开实例控制端口 |
 | 扩展更新同步 | ✅ 已建基线 | `scripts/build-all.mjs` 从 `extension/src` 重打包并写 `build/build-info.json`（版本/通道/源码 hash）；`/api/meta` 返回 `extensionStale`，启动日志提示过期 |
-| Rust deno_core 宿主 | ✅ M3 + 协议层跑通 | `rust/shell-host`：预编译 V8 + deno_core 0.415；auto-login、真实 WSS（tungstenite+native-tls）、配置解密、进入 Home（`SCENE name=Home children=4`）；pcc-sandbox 接入：`lab.start`、77 feat、`841 resp captured`、`activityHub activities=26`；待做控制 API/持久化/多账户 UI |
+| Rust deno_core 宿主 | ✅ 完整闭环 | `rust/shell-host`：预编译 V8 + deno_core 0.415；auto-login、真实 WSS（tungstenite+native-tls）、配置解密、Home（`SCENE name=Home children=4`）、pcc-sandbox（77 feat / 841 / activityHub 26）；已具备控制 API、账号目录/存储持久化、dashcam 上送、凭证轮换、headless 更新验签、多账户启停/重启、60/5/2 可配帧率；管理端已 Rust 化为 `pocketcc-cockpit`（内嵌页面，无 Node 运行时）；Docker 纯 Rust；CI 支持 Linux/Windows 构建 |
 
 ### 已确认的部署约束（用户答复）
 
@@ -178,7 +178,7 @@
     - run2：`from=cache ver=9.9.9`（路径为 `updates/bundle.js`），`[update] uptodate v9.9.9`；
     - run3：篡改 `bundle.js` → `cached bundle sha mismatch; fallback baseline`，继续用基线并重新下载验签覆盖；
     - 输出 `UPDATER TEST OK`。
-  - **注意**：当前生产更新清单路径约定为 headless 独立 `headless.json`（与扩展 `latest.json` 同格式/同签名算法/同公钥）；Chrome 的 `remote.js` 不能直接用于 Rust 沙箱，后续可在扩展发布流水线同时产出 headless.json。
+  - **注意**：当前生产更新清单路径约定为 headless 独立 `headless.json`（与扩展 `latest.json` 同格式/同签名算法/同公钥）；Chrome 的 `remote.js` 不能直接用于 Rust 沙箱（2027-01-01 已补充：`publish-oss.mjs` remote 模式已同发 `headless.json` + `pocketcc-headless-*.js`，`oss-upload.mjs` 一并上传，详见下方）。
 - **多账户启停管理（2026-12-31 续）**：
   - `serve-cockpit.mjs` 新增：
     - `POST /api/instances/start {alias, runMs?}`：校验账号目录/`cred.json`，分配空闲控制端口（起始 `--instance-base-port`，默认 8800，避开现有实例），spawn Rust `shell-host`（`--account <alias> --accounts-dir ... --control-port <port> --run-ms 0`；`--update-url`/env `PCC_UPDATE_URL` 透传给实例），stdout/stderr 追加到 `accounts/<alias>/logs/instance.log`，写 `_instances.json`；
@@ -584,3 +584,27 @@ node scripts/boot.mjs 20000 --net --ws \
 - **试验 A（只跳过未访问表）**：在 `doLoadProcess` 加 allowlist 只保留 124 张使用表，登录/Home 正常（`bootErrors=0`、Home），但 `heap used=576.6MB`（基线约 576–577MB），**几乎无收益**；原因：原加载器本来就是懒解析，未访问表根本没解析成对象，只作为 raw 字符串切片存在；且 124 张已用表的切片仍持有 45.5MB 整串原串。
 - **试验 B（跳过未用表 + 扁平化已用表 raw）**：`heap used=589.4MB`，反而更差（复制已用表原文增加 ~13MB）。
 - **结论**：`array 197MB + object 73MB` 基本全部来自**实际被使用的 124 张表**的解析结果；跳过未用表无法降低对象堆内存。要实质下降只能在游戏数据访问层改成紧凑结构/裁剪已用表内容，或者走 Rust 完整协议重写；当前方案保留现状。
+
+### 2027-01-01 · 近期功能/管理端/CI 收尾补充记录
+
+- **帧率三档可配（60/5/2 Hz）**：
+  - `deno-boot.mjs` rAF 驱动：登录态（进 Home 前）60Hz → 运行态（Home 后）5Hz → 空闲态（Home 后 2 分钟无面板/配置类控制请求）2Hz；`/api/frame-config` GET/POST 运行时更新，Rust CLI 支持 `--frame-login-hz/--frame-run-hz/--frame-idle-hz` 与 `PCC_FRAME_*_HZ` 环境变量；
+  - cockpit 首页（Node 版与 Rust 版）提供帧率配置区，保存到 `accounts/_frame-config.json` 并推送给运行实例；
+  - 实测（Windows debug/release）Home 后运行态 CPU 由 60Hz 的 25.5% 单核降至 5Hz 的 10.9% 单核（约 -57%）；60s 整体 34.0%→22.8%；RSS 几乎不变（约 699–709MB avg）。
+- **Rust 管理端 `pocketcc-cockpit`（0f8411b）**：
+  - 单二进制内嵌 cockpit/账号管理/功能面板页面（`web/cockpit/*`、`build/web/{panel,panel-bridge-host,popup,chrome-shim,accounts.html}`），无 Node 运行时依赖；
+  - Rust 实现账号目录/凭证库解析（与 `accounts-io.js` 同口径，实测 `/api/accounts`、`/api/storage` 与 Node 版逐字段一致）、实例启停/重启/反代、帧率配置/推送、headless 导入验签（SHA-256 + P-256 + `__pccSandbox`）、`_instances.json`/`_web-storage.json` 兼容、autostart（`--autostart` + `/accounts` 勾选 `STARTUP_KEY.uids` 按 uid 映射，多别名取最近更新避免同账号双进程）、Windows `--install-autostart`（HKCU Run）/`--uninstall-autostart`、`--open-browser`；
+  - 实跑验证：启动 `shell-host` 9.2s 进 Home、反代 `/instance-api/test1/api/status` 正常、推送 `runHz=4` 后 `mode=run, hz=4, intervalMs=250`、停止后清理 `_instances.json`；
+  - Dockerfile 改为纯 Rust 运行时镜像（`pocketcc-cockpit` + `shell-host`，无 Node），CI 同步产物。
+- **官方 OSS 同发 headless 沙箱包 + 首页导入（392b544）**：
+  - `publish-oss.mjs` remote 模式除 `latest.json` + `pocketcc-remote-*.js` 外，额外构建并签名 `headless.json` + `pocketcc-headless-*.js`（同一 `.update-sign-key.pem`/版本号）；`oss-upload.mjs` 同批上传；
+  - cockpit 首页支持「导入插件包」：**改为选择一个文件夹**（含 `headless.json` 与对应 `pocketcc-headless-*.js`），服务端校验 SHA-256 + 官方 P-256 签名 + `__pccSandbox` 后落盘 `updates/{bundle.js,cache.json}`，重启实例生效；Node 版与 Rust 版 `pocketcc-cockpit` 均已同步该页面；
+  - 说明：本地正常运行不需要这两个文件，默认使用 `build/pcc-sandbox.js`（`from=baseline`）；仅导入/在线更新走 `headless.json`。
+- **账号管理页自动启动**：`serve-cockpit.mjs` 与 Rust cockpit 读取 `_web-storage.json` 的 `STARTUP_KEY.uids`，按 uid 映射到账号目录（同 uid 多别名取 `updatedAt` 最新）；实测 `--autostart` 与勾选账号均能拉起实例。
+- **首页 UI 调整**：总览自动刷新 5s→10s；「启动」按钮醒目样式；每张账号卡片在「实例状态」下方固定显示「功能配置」链接（不依赖实例是否在线）。
+- **CI / 构建修复**：
+  - `.github/workflows/shell-lab-linux.yml` 改为 `ubuntu-latest` + `windows-latest` 矩阵，构建 `pocketcc-cockpit` + `shell-host`（`cargo build --release --bins`），artifact 为 `shell-host-linux-x64` / `shell-host-windows-x64`；
+  - 管理页 JS 产物（`panel.js`、`panel-bridge-host.js`、`popup.js`、`chrome-shim.js`、`accounts.html`、`pcc-sandbox.js`、`deno-boot.js`）由 `build-boot.mjs` + `build-all.mjs` 自动编译，新增 `scripts/pack-rust.mjs --check-only` 编译前校验并负责打包；
+  - 本地 full CI 曾因 `node --test` 自动发现 `shell-lab/rust/test-dashcam.mjs` 与 `test-updater.mjs` 并行占 7392 端口失败，已重命名为 `dashcam-selftest.mjs` / `updater-selftest.mjs`（手动运行），并清理临时 test 脚本；本地 full CI 9/9 PASS；
+  - 注意：GitHub 远端 `origin` 尚未推送 `feat/shell-lab-rust` 分支，云端 Actions 暂无运行记录；推送后 matrix 自动构建。
+- **未推送/待办**：分支 `feat/shell-lab-rust` 待手动 `git push -u origin feat/shell-lab-rust`；云端 Actions 首次运行需确认 Linux/Windows 均成功（本地未实际跑 GitHub runner）；Docker 纯 Rust 镜像未实际 docker build 验证。
