@@ -570,3 +570,10 @@ node scripts/boot.mjs 20000 --net --ws \
   - 大字符串：配置表原文 ~**45.5MB**（`^--radar_event...`，被大量 `sliced string` 的 `parent` 引用持有）；subpack2/subpack/Script 脚本源 ~**20.0 + 15.7 + 7.9MB**、`pcc-sandbox` 源 ~8.0MB、语言表 ~5.2MB；脚本源由 `Script.source` 内部边保留。
   - 优化指向：若配置解析后能释放原始配置大字符串（需游戏配置加载器改造/确认是否被切片持有）、或降低脚本源常驻，理论可回收 ~50-100MB；`object properties` 152MB 是游戏配置/状态对象本体，属于真正必须有的大头，难以无痛削减。
   - `PCC_HEAP_SNAPSHOT=<path>` 环境变量可在 shell-host 退出时导出 `.heapsnapshot`。
+
+### 2027-01-01 · 配置加载器定位与对象内存优化试验
+
+- **配置加载器定位**（`assets/Script/index.40a0d.js`）：`TableManager.parseTable(e,t)` 把整表原文存入 `_rawTableMap[t]`（懒解析）；`doParseTable` 用 `^|` 切行、首行 `header`/第二行 `coltype`，`_tableMap[t]` 存行原文；`getTableGroup` 首次访问时把整表所有行解析成 row 对象，`getTableDataById` 仅按需解析单行；远程包 `config_optim2` 二进制响应按 `@||@` 分块 → `decryBinary` → 按 `^@^` 拆表名/正文（`doLoadProcess`）。
+- **对象内存拆解**：`(object properties) 152.6MB` 中 ≥4KB 的 69.6MB 归 9,318 个普通 Object；普通 Object 484,616 个 self 21.8MB，Array 501,976 个 self 15.3MB，`(object elements) 39.6MB`；主要为配置表行对象/数组（`config_optim2` 约 24MB 原文解析后的数据）。
+- **原型试验（失败）**：在临时 cache 的 Script 中把 `parseTable` 收到的表原文做 `JSON.parse(JSON.stringify(e))` 扁平化，试图切断 45.5MB 原串被 sliced string 引用；实测能正常登录到 Home，但 heap used **599.6MB**（比基线 577.5MB 更高）、RSS avg 709.6MB，说明复制整表原文反而增加对象/字符串占用，放弃该方案。
+- **后续可试**：给 `TableManager` 打表使用埋点（哪些表被 `getTableGroup`/`getTableDataById` 访问、表大小）评估“跳过无用表”的收益；否则配置/状态对象只能在游戏数据加载层改写，宿主/V8 层无低风险压缩空间。
