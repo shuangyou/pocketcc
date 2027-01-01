@@ -559,3 +559,14 @@ node scripts/boot.mjs 20000 --net --ws \
   4. 若仍要做单进程多 isolate：保留进程模式/单进程模式双实现（如 `shell-host --accounts a1,a2`），先 2 账号对比，实测节省 ≥30% 再默认切。
 
 **状态**：结论已记录；按上述优先顺序继续做低风险测量（release、V8 heap、V8 flags、subpack 评估）。
+
+### 2027-01-01 · 测试结果与 V8 heap snapshot 分析
+
+- **Release vs Debug**：Release 60s RSS avg 698.8MB / max 848.6MB，Debug 709.4 / 847.7MB；`heap used 577.5MB / total 587.4MB`（84% RSS 是 V8 堆），release 基本不降内存。
+- **V8 flags**（release 45s）：`--max-old-space-size=640 --max-semi-space-size=4` → RSS avg 638.8MB ≈ -9%、峰值 751.3 ≈ -11%，CPU 略升；`--optimize-for-size` 可到 625MB（-11%）但 CPU 从 23.5% 升到 41.8%，CPU 优先时不用。
+- **Subpack 精简**：删掉 16.4MB/21MB subpack 脚本 → Login 报 ERROR 4928；替换为空 stub → `LoginFlow:initController Cannot read properties of null (reading 'connect')`；两个 subpack 含登录必需模块，不能直接裁剪。
+- **Heap snapshot**（release 5Hz，进 Home 后导出，文件 726MB；节点 6.6M / 边 33.6M，self 544.1MB）：
+  - 按类型：`array 197.0MB`（其中 `(object properties) 152.6MB`、`(object elements) 39.5MB`）、`string 140.1MB`、`object 73.3MB`、`code 56.2MB`、`native 29.3MB`、`object shape 21.9MB`。
+  - 大字符串：配置表原文 ~**45.5MB**（`^--radar_event...`，被大量 `sliced string` 的 `parent` 引用持有）；subpack2/subpack/Script 脚本源 ~**20.0 + 15.7 + 7.9MB**、`pcc-sandbox` 源 ~8.0MB、语言表 ~5.2MB；脚本源由 `Script.source` 内部边保留。
+  - 优化指向：若配置解析后能释放原始配置大字符串（需游戏配置加载器改造/确认是否被切片持有）、或降低脚本源常驻，理论可回收 ~50-100MB；`object properties` 152MB 是游戏配置/状态对象本体，属于真正必须有的大头，难以无痛削减。
+  - `PCC_HEAP_SNAPSHOT=<path>` 环境变量可在 shell-host 退出时导出 `.heapsnapshot`。

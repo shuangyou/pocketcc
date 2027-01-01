@@ -1206,6 +1206,26 @@ try {
         );
     }
 
+    if let Ok(snap_path) = std::env::var("PCC_HEAP_SNAPSHOT") {
+        let path = snap_path.trim();
+        if !path.is_empty() {
+            match std::fs::File::create(path) {
+                Ok(mut f) => {
+                    use std::io::Write;
+                    rt.v8_isolate().take_heap_snapshot(|chunk| {
+                        if chunk.is_empty() {
+                            true
+                        } else {
+                            f.write_all(chunk).is_ok()
+                        }
+                    });
+                    eprintln!("[heap] snapshot written to {}", path);
+                }
+                Err(e) => eprintln!("[heap] snapshot create failed: {}", e),
+            }
+        }
+    }
+
     Ok::<(), anyhow::Error>(())
     };
 
