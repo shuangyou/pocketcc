@@ -159,6 +159,30 @@
         .ok {
             color: var(--ok);
         }
+        .import-box {
+            margin: 0 0 14px;
+            padding: 12px 14px;
+            border: 1px solid var(--line-strong);
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.045);
+            font-size: 12px;
+            color: var(--muted);
+        }
+        .import-box[hidden] {
+            display: none;
+        }
+        .import-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-top: 8px;
+        }
+        .import-row input[type='file'] {
+            color: var(--fg);
+            font-size: 12px;
+            max-width: 300px;
+        }
     </style>
 </head>
 
@@ -169,13 +193,29 @@
             <div class="sub">多账号总览（新页面 · 独立于扩展 UI）</div>
         </div>
         <div class="sub">
-            <a class="btn primary" href="/accounts">账号管理（扩展原页面）→</a>
+            <a class="btn primary" href="/accounts">账号管理 / 导入账号（扩展原页面）→</a>
         </div>
     </header>
 
     <div class="toolbar">
         <button class="btn" id="refresh">刷新</button>
+        <button class="btn" id="import-plugin">导入插件包</button>
         <span class="sub" id="summary">正在读取账号目录…</span>
+    </div>
+
+    <div class="import-box" id="import-box" hidden>
+        <div>
+            导入官方 headless 插件包：选择 OSS/本地下载的 <code>headless.json</code> 与
+            <code>pocketcc-headless-*.js</code>（需通过官方 P-256 签名校验；导入后重启实例生效）。
+            注意：Chrome 扩展的 remote.js / 扩展 zip 不能用于本沙箱。
+        </div>
+        <div class="import-row">
+            <input type="file" id="import-manifest" accept=".json,application/json" />
+            <input type="file" id="import-bundle" accept=".js,text/javascript" />
+            <button class="btn primary small" id="import-submit">导入</button>
+            <button class="btn small" id="import-cancel">取消</button>
+        </div>
+        <div class="sub" id="import-status"></div>
     </div>
 
     <div class="grid" id="grid"></div>

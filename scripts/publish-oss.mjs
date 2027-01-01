@@ -256,12 +256,14 @@ if (shellMode && pkgDir !== pkgDefault) overrides.push(`--out-dir=${pkgDir}`);
  * @param {string} script 相对仓库根的脚本路径
  * @param {string[]} args 命令行参数
  * @param {boolean} echo 是否把子进程日志直通到本终端
+ * @param {object} [env] 追加到子进程的环境变量
  * @returns {string} 子进程 stdout
  */
-function run(script, args, echo) {
+function run(script, args, echo, env) {
   const r = spawnSync(node, [`${root}${script}`, ...args], {
     stdio: echo ? 'inherit' : ['ignore', 'pipe', 'pipe'],
     encoding: 'utf8',
+    env: env ? Object.assign({}, process.env, env) : process.env,
   });
   if (r.status !== 0) {
     if (!echo) console.error(r.stderr || '');
@@ -386,6 +388,16 @@ let size = 0;
 let sig = '';
 /** @type {string} 正文对象名（仅 remote 模式） */
 let file = '';
+/** @type {string} headless 沙箱包正文（仅 remote 模式） */
+let headlessText = '';
+/** @type {string} headless 沙箱包 sha256 */
+let headlessSha = '';
+/** @type {number} headless 沙箱包字节数 */
+let headlessSize = 0;
+/** @type {string} headless 沙箱包 ECDSA 签名 base64 */
+let headlessSig = '';
+/** @type {string} headless 沙箱包对象名 */
+let headlessFile = '';
 
 if (remoteMode) {
   // ---- 3. 算完整性标记与签名（node:crypto 口径，与客户端 crypto.subtle 同结果由 tests/core/update-integrity.test.js 守住）----
@@ -402,6 +414,29 @@ if (remoteMode) {
     key: signPem,
     dsaEncoding: 'ieee-p1363',
   }).toString('base64');
+
+  // ---- 3b. 同步产出 shell-lab（Rust deno_core）用的 headless 沙箱包：同一签名私钥/同一版本号 ----
+  // 正文是 shell-lab/build/pcc-sandbox.js（features.entry 协议层，不含浏览器 boot），清单 headless.json 与 latest.json 分文件；
+  // 这样 OSS 官方发布目录同时带 Chrome 远程体与 headless 包，shell 实例可直接从同一基址更新或由 cockpit 首页导入。
+  run('shell-lab/scripts/build-pcc.mjs', [], true, { PCC_CHANNEL: channel });
+  headlessText = await mustRead(
+    `${root}shell-lab/build/pcc-sandbox.js`,
+    '先确认 shell-lab/scripts/build-pcc.mjs 能正常出包',
+  );
+  if (!headlessText.includes('__pccSandbox'))
+    die('headless 沙箱包缺少 __pccSandbox 入口标记，拒绝发布');
+  headlessSha = createHash('sha256').update(headlessText, 'utf8').digest('hex');
+  headlessSize = Buffer.byteLength(headlessText, 'utf8');
+  headlessSig = cryptoSign('sha256', Buffer.from(`${version}\n${headlessSha}`, 'utf8'), {
+    key: signPem,
+    dsaEncoding: 'ieee-p1363',
+  }).toString('base64');
+  headlessFile =
+    channel === 'release'
+      ? `pocketcc-headless-${version}.js`
+      : `pocketcc-headless-${version}-${shaTag(headlessSha)}.js`;
+  if (!assertUrl(headlessFile, base))
+    die(`headless 正文文件名被客户端判为非法路径：${headlessFile}`);
 
   // ---- 4. 正文文件名：拿到摘要才定得了名，所以必放在 §3 之后 ----
   // 正式通道：名字只含版本号，一号一份，「你在用哪版」由版本号回答；同号重发属误操作（下面 §6 会给出警告）。
@@ -494,14 +529,30 @@ if (remoteMode) {
     publishedAt: new Date().toISOString(),
   });
 
+  // ---- 6b. headless 沙箱包清单 headless.json（Rust shell 更新器/首页导入读；与 latest.json 同签名算法/同公钥）----
+  const headlessManifest = {
+    latest: version,
+    file: headlessFile,
+    sha256: headlessSha,
+    sig: headlessSig,
+    sigAlg: UPDATE_SIG_ALG,
+    size: headlessSize,
+    notes: notes,
+    versions: [
+      { ver: version, file: headlessFile, notes: notes, sha256: headlessSha, sig: headlessSig },
+    ],
+  };
+
   // ---- 7. 落待上传件（旧版本正文留在目录里不删，供 versions[] 回滚索引）----
   if (dryRun) {
     console.log(
-      `[publish-oss] 干跑结束：待上传件未落盘；只重建了 extension/dist/remote.js，壳目录未动。`,
+      `[publish-oss] 干跑结束：待上传件未落盘；只重建了 extension/dist/remote.js 与 shell-lab/build/pcc-sandbox.js，壳目录未动。`,
     );
   } else {
     await mkdir(ossDir, { recursive: true });
     await writeFile(`${ossDir}/${file}`, remoteText);
+    await writeFile(`${ossDir}/${headlessFile}`, headlessText);
+    await writeFile(`${ossDir}/headless.json`, JSON.stringify(headlessManifest, null, 2) + '\n');
     await writeFile(latestPath, JSON.stringify(manifestJson, null, 2) + '\n');
   }
 
@@ -511,6 +562,10 @@ if (remoteMode) {
     '     Cache-Control: public, max-age=31536000, immutable',
     `  2) ${rel(ossDir)}/latest.json  →  ${base}latest.json`,
     '     Cache-Control: no-cache   ← 必设，否则新版被缓存挡住，最长要等一轮 alarms 才看得见',
+    `  3) ${rel(ossDir)}/${headlessFile}  →  ${base}${headlessFile}`,
+    '     Cache-Control: public, max-age=31536000, immutable',
+    `  4) ${rel(ossDir)}/headless.json  →  ${base}headless.json`,
+    '     Cache-Control: no-cache   ← shell-lab 实例更新/首页导入读这份',
   );
 } else {
   // ---- 6b. 壳安装包与壳更新清单 shell.json（免密钥；不碰 latest.json / 远程体正文）----

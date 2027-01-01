@@ -287,8 +287,30 @@ async function planExtensionRemote(channel) {
   }
   const data = await makeObject(base, dir, latest.file, true);
   assertDigest(data, latest.sha256, 'latest.json');
+  const objects = [data];
+  // shell-lab（Rust deno_core）headless 沙箱包：同目录可选随发；存在则与 latest.json 同批上传并校验一致性
+  const headlessPath = join(dir, 'headless.json');
+  if (existsSync(headlessPath)) {
+    const headless = parseJsonText(
+      await readLocalText(headlessPath, hint),
+      relToRoot(headlessPath),
+    );
+    if (!headless || !headless.latest || !headless.file || !headless.sha256) {
+      die(`headless.json 无法解析或缺 latest/file/sha256：${relToRoot(headlessPath)}`);
+    }
+    if (headless.latest !== latest.latest) {
+      die(
+        `headless.json 版本 ${headless.latest} 与 latest.json 版本 ${latest.latest} 不一致，请重跑 pack:extension:remote`,
+      );
+    }
+    const bundle = await makeObject(base, dir, headless.file, true);
+    assertDigest(bundle, headless.sha256, 'headless.json');
+    objects.push(bundle);
+  }
   const manifest = await makeObject(base, dir, 'latest.json', false);
-  return { groups: [{ label: `extension remote · ${channel}`, base, objects: [data, manifest] }] };
+  objects.push(manifest);
+  if (existsSync(headlessPath)) objects.push(await makeObject(base, dir, 'headless.json', false));
+  return { groups: [{ label: `extension remote · ${channel}`, base, objects }] };
 }
 
 async function planExtensionShell(channel) {

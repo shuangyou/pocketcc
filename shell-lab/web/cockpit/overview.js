@@ -176,6 +176,67 @@
   refreshBtn.addEventListener('click', function () {
     refresh();
   });
+
+  var importBtn = document.getElementById('import-plugin');
+  var importBox = document.getElementById('import-box');
+  var importManifest = document.getElementById('import-manifest');
+  var importBundle = document.getElementById('import-bundle');
+  var importSubmit = document.getElementById('import-submit');
+  var importCancel = document.getElementById('import-cancel');
+  var importStatus = document.getElementById('import-status');
+  if (importBtn && importBox) {
+    importBtn.addEventListener('click', function () {
+      importBox.hidden = !importBox.hidden;
+      if (importStatus) {
+        importStatus.textContent = '';
+        importStatus.className = 'sub';
+      }
+    });
+    if (importCancel) {
+      importCancel.addEventListener('click', function () {
+        importBox.hidden = true;
+      });
+    }
+    if (importSubmit) {
+      importSubmit.addEventListener('click', async function () {
+        var mf = importManifest && importManifest.files && importManifest.files[0];
+        var bf = importBundle && importBundle.files && importBundle.files[0];
+        if (!mf || !bf) {
+          importStatus.textContent = '请同时选择 headless.json 与 pocketcc-headless-*.js';
+          importStatus.className = 'sub err';
+          return;
+        }
+        importSubmit.disabled = true;
+        importStatus.textContent = '正在校验并导入…';
+        importStatus.className = 'sub';
+        try {
+          var manifestText = await mf.text();
+          var bundleText = await bf.text();
+          var manifest;
+          try {
+            manifest = JSON.parse(manifestText);
+          } catch (e) {
+            throw new Error('headless.json 不是合法 JSON', { cause: e });
+          }
+          var resp = await fetch('/api/update/import', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ manifest: manifest, bundle: bundleText }),
+          });
+          var j = await resp.json();
+          if (!resp.ok || !j || !j.ok) throw new Error((j && j.error) || 'HTTP ' + resp.status);
+          importStatus.textContent =
+            '已导入 v' + j.ver + '，重启对应账号实例后生效（当前运行中的实例仍用旧包）';
+          importStatus.className = 'sub ok';
+        } catch (e) {
+          importStatus.textContent = '导入失败：' + String((e && e.message) || e);
+          importStatus.className = 'sub err';
+        } finally {
+          importSubmit.disabled = false;
+        }
+      });
+    }
+  }
   refresh();
   setInterval(refresh, 10000);
 })();

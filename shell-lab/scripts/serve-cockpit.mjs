@@ -15,6 +15,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkExtensionSync, readBuildInfoSync } from './lib/build-info.mjs';
@@ -24,6 +25,7 @@ const ROOT = resolve(HERE, '..');
 const REPO = resolve(ROOT, '..');
 const WEB_DIR = resolve(ROOT, 'build', 'web');
 const COCKPIT_DIR = resolve(ROOT, 'web', 'cockpit');
+const UPDATES_DIR = resolve(ROOT, 'updates');
 const rootPkg = JSON.parse(readFileSync(resolve(REPO, 'package.json'), 'utf8'));
 
 const argv = process.argv.slice(2);
@@ -43,6 +45,7 @@ globalThis.__PCC_CHANNEL__ = channel;
 
 // 动态 import：先设 __PCC_CHANNEL__，让 constants/accounts-io 的 CRED_KEY 与 popup bundle 同通道
 const { CRED_KEY, STARTUP_KEY } = await import('../../extension/src/core/constants.js');
+const { UPDATE_PUBKEY_SPKI } = await import('../../extension/src/core/update-keys.js');
 const { normalizeDoc } = await import('../../extension/src/core/accounts-io.js');
 const { createAccountStore, DEFAULT_ACCOUNTS_DIR, listAccounts, validateAlias } =
   await import('./lib/account-store.mjs');
@@ -252,6 +255,48 @@ function loadWebStore() {
 function saveWebStore(obj) {
   mkdirSync(accountsDir, { recursive: true });
   writeFileSync(webStorePath, JSON.stringify(obj, null, 2), 'utf8');
+}
+
+/** 校验导入的 headless 更新包（清单 + 正文）：SHA-256 一致 + 官方 P-256 签名 + 沙箱入口标记 */
+function verifyHeadlessPackage(manifest, bundleText) {
+  if (!manifest || typeof manifest !== 'object')
+    return { ok: false, error: '缺少 headless.json 清单' };
+  const ver = String(manifest.latest || '').trim();
+  const sha = String(manifest.sha256 || '')
+    .trim()
+    .toLowerCase();
+  const sig = String(manifest.sig || '').trim();
+  if (!ver || !sha || !sig) return { ok: false, error: '清单缺少 latest / sha256 / sig' };
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(ver))
+    return { ok: false, error: '清单版本号非法：' + ver };
+  if (typeof bundleText !== 'string' || !bundleText.trim())
+    return { ok: false, error: '缺少插件 bundle 正文' };
+  if (!bundleText.includes('__pccSandbox'))
+    return {
+      ok: false,
+      error: '不是 headless 沙箱插件包（请选 pocketcc-headless-*.js，而不是 remote.js / 扩展 zip）',
+    };
+  const bytes = Buffer.from(bundleText, 'utf8');
+  const got = createHash('sha256').update(bytes).digest('hex');
+  if (got !== sha) return { ok: false, error: 'bundle SHA-256 与清单不一致' };
+  let valid;
+  try {
+    const key = createPublicKey({
+      key: Buffer.from(UPDATE_PUBKEY_SPKI, 'base64'),
+      format: 'der',
+      type: 'spki',
+    });
+    valid = verifySignature(
+      'sha256',
+      Buffer.from(`${ver}\n${sha}`, 'utf8'),
+      { key, dsaEncoding: 'ieee-p1363' },
+      Buffer.from(sig, 'base64'),
+    );
+  } catch (e) {
+    return { ok: false, error: '验签异常：' + ((e && e.message) || e) };
+  }
+  if (!valid) return { ok: false, error: '签名校验失败：该包不是官方签名包' };
+  return { ok: true, ver, sha, sig, bytes };
 }
 
 function sendJson(res, code, obj) {
@@ -482,6 +527,46 @@ const server = http.createServer(async (req, res) => {
         buildInfo: readBuildInfoSync(),
         extensionStale: !!(sync && sync.stale),
         extensionSrcHash: sync ? sync.currentHash : null,
+      });
+    }
+    if (req.method === 'POST' && path === '/api/update/import') {
+      let body;
+      try {
+        body = JSON.parse(await readBody(req, 64 * 1024 * 1024));
+      } catch (e) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: '请求体解析失败：' + ((e && e.message) || e),
+        });
+      }
+      const checked = verifyHeadlessPackage(
+        body && body.manifest,
+        body && typeof body.bundle === 'string' ? body.bundle : '',
+      );
+      if (!checked.ok) return sendJson(res, 400, checked);
+      try {
+        mkdirSync(UPDATES_DIR, { recursive: true });
+        writeFileSync(join(UPDATES_DIR, 'bundle.js'), checked.bytes);
+        writeFileSync(
+          join(UPDATES_DIR, 'cache.json'),
+          JSON.stringify(
+            { v: 1, ver: checked.ver, sha256: checked.sha, sig: checked.sig, ts: Date.now() },
+            null,
+            2,
+          ) + '\n',
+        );
+      } catch (e) {
+        return sendJson(res, 500, {
+          ok: false,
+          error: '写入更新缓存失败：' + ((e && e.message) || e),
+        });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        ver: checked.ver,
+        sha256: checked.sha,
+        dir: UPDATES_DIR,
+        pendingRestart: true,
       });
     }
     if (req.method === 'GET' && path === '/api/accounts') {
