@@ -1,0 +1,13 @@
+[package]
+name = "shell-host"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+deno_core = "0.415"
+tokio = "1.55"
+anyhow = "1.0"
+base64 = "0.22"
+tungstenite = { version = "0.30", features = ["native-tls"] }
+sha2 = "0.11"
+p256 = "0.14"

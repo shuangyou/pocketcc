@@ -16,3 +16,11 @@ tools/.tmp-*
 report_sample.json
 package-lock.json
 *.log
+shell-lab/accounts/
+shell-lab/build/
+shell-lab/cache/
+shell-lab/updates/
+shell-lab/rust/build/
+shell-lab/rust/target/
+shell-lab/rust/tmp/
+shell-lab/deploy/data/

@@ -1,0 +1,31 @@
+# 单容器多账号部署示例：一个容器里由 cockpit 托管多个 Rust shell-host 子进程，一个页面管理全部账号
+# 构建上下文为仓库根（pocketcc/），先确保 shell-lab/build 产物已生成：
+#   node shell-lab/rust/build-boot.mjs && node shell-lab/scripts/build-all.mjs
+# 启动：docker compose -f shell-lab/deploy/docker-compose.example.yml up -d --build
+services:
+  pocketcc:
+    build:
+      context: ../..
+      dockerfile: shell-lab/deploy/Dockerfile
+    environment:
+      PCC_CHANNEL: release
+      # 启动时自动拉起的账号别名（逗号分隔）；也可在总览页手动点「启动」；不设则只起 cockpit，不自动起账号
+      PCC_AUTOSTART_ALIASES: a1,a2
+      # headless bundle 更新清单基址（可选）
+      # PCC_UPDATE_URL: https://your-oss/pocketcc/headless/release/
+    ports:
+      # 手机远程访问请走 Tailscale 入口，不要直接暴露公网
+      - "127.0.0.1:8790:8790"
+    volumes:
+      # 账号目录：cred/meta/storage/logs（运行后添加新账号可在 /accounts 页面导入）
+      - ./data/accounts:/app/shell-lab/accounts
+      # 游戏资源缓存（首次启动建议预置 cache/ 或让实例联网回源）
+      - ./data/cache:/app/shell-lab/cache
+      # headless bundle 更新缓存
+      - ./data/updates:/app/shell-lab/updates
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8790/api/meta"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

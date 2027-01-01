@@ -26,6 +26,15 @@ export default [
       //   mobile/android/ —— 手机壳的 Gradle 工程与生成资产（assets 由 mobile/scripts/build.mjs 产出）。
       'mobile/android/**',
       '.tools/**',
+      //   shell-lab/ —— Rust 宿主与沙盒的本地缓存/构建产物（游戏 bundle、deno-boot 打包件、账号凭证），非源码。
+      'shell-lab/accounts/**',
+      'shell-lab/build/**',
+      'shell-lab/cache/**',
+      'shell-lab/updates/**',
+      'shell-lab/rust/build/**',
+      'shell-lab/rust/target/**',
+      'shell-lab/rust/tmp/**',
+      'shell-lab/deploy/data/**',
     ],
   },
   js.configs.recommended,
@@ -98,6 +107,8 @@ export default [
       'dashcam/lib/**/*.js',
       'esbuild.config.mjs',
       'scripts/**/*.mjs',
+      'shell-lab/scripts/**/*.mjs',
+      'shell-lab/rust/*.mjs',
       'mobile/scripts/**/*.mjs',
       'tools/**/*.mjs',
       'skills/**/*.mjs',
@@ -106,6 +117,36 @@ export default [
       ecmaVersion: 2024,
       sourceType: 'module',
       globals: { ...globals.node },
+    },
+  },
+
+  // ---- shell-lab 沙盒侧：复用扩展协议层/面板代码，跑在假 DOM 或浏览器里（denoHost/Deno 由宿主注入）----
+  {
+    files: [
+      'shell-lab/src/**/*.js',
+      'shell-lab/stubs/**/*.mjs',
+      'shell-lab/web/**/*.js',
+      'shell-lab/rust/host.js',
+      'shell-lab/rust/js/**/*.mjs',
+    ],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'module',
+      globals: {
+        ...globals.browser,
+        ...globals.webextensions,
+        Deno: 'readonly',
+        __bootstrap: 'readonly',
+        setImmediate: 'readonly',
+        Buffer: 'readonly',
+        __PCC_VERSION__: 'readonly',
+        __PCC_CHANNEL__: 'readonly',
+        __OSS_BASE__: 'readonly',
+        __DEVTOOLS__: 'readonly',
+      },
+    },
+    rules: {
+      eqeqeq: ['warn', 'smart'],
     },
   },
 

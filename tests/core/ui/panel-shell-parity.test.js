@@ -395,7 +395,12 @@ test('系统日志导出/清空/目录链路已移除：面板、浮窗、桥接
   ]) {
     assert.ok(!bg.includes(removed), `background 残留导出实现：${removed}`);
   }
-  assert.match(bg, /redactJsonText\(/, 'background 仍对写入 dashcam 的报文/日志兜底脱敏');
+  const dashcamFwd = readFileSync(
+    new URL('../../../extension/src/core/dashcam-forward.js', import.meta.url),
+    'utf8',
+  );
+  assert.match(dashcamFwd, /redactJsonText\(/, 'dashcam 上送构造仍对报文/日志兜底脱敏');
+  assert.match(bg, /sendDashcam\(/, 'background 经共享 dashcam-forward 上送（不重复实现）');
   const httpSrc = readFileSync(
     new URL('../../../dashcam/crates/dashcam-core/src/http.rs', import.meta.url),
     'utf8',

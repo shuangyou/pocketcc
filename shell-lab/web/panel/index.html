@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>功能配置 · pocketcc Shell</title>
+    <style>
+        html,
+        body {
+            height: 100%;
+            margin: 0;
+            background: linear-gradient(160deg, #1c2433, #12161f);
+            color: #9fb4cc;
+            font: 12px/1.6 system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei',
+                'PingFang SC', 'Noto Sans SC', sans-serif;
+        }
+        .wrap {
+            padding: 16px 18px;
+            max-width: 560px;
+        }
+        h1 {
+            margin: 0 0 6px;
+            font-size: 16px;
+            font-weight: 600;
+            color: #cfe8ff;
+        }
+        code {
+            color: #cfe8ff;
+            font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        }
+        a {
+            color: #9ecbff;
+            text-decoration: none;
+        }
+        a:hover {
+            text-decoration: underline;
+        }
+        .hint {
+            margin-top: 6px;
+        }
+        .hint b {
+            color: #e8eef7;
+            font-weight: 600;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="wrap">
+        <h1>功能配置（复用扩展面板原文件）</h1>
+        <div>实例：<code id="instance-label">—</code> · <a href="/">返回 cockpit 总览</a></div>
+        <div class="hint">
+            本页直接加载 <code>extension/src/core/ui/*</code> 面板；字段视图由实例求值后推送，配置改动写回实例。
+            面板在右上角浮动图标，页面加载后自动展开。
+        </div>
+    </div>
+    <script src="/panel-bridge-host.js"></script>
+    <script src="/panel.js"></script>
+</body>
+
+</html>

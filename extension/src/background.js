@@ -44,8 +44,7 @@ import {
 import { CRED_KEY, GAME_HOME, STARTUP_KEY } from './core/constants.js';
 import { planStartupOpen, startupPrefsOf } from './core/startup-plan.js';
 import { updateTokenInDoc } from './core/accounts-io.js';
-import { normalizePort } from './core/dashcam-endpoint.js';
-import { redactJsonText } from './core/redact.js';
+import { sendDashcam } from './core/dashcam-forward.js';
 
 /** @type {string} 定时复检的 alarm 名（MV3 SW 会被回收，只能用 alarms，不能用 setInterval） */
 const ALARM = 'pcc-update';
@@ -927,7 +926,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg && (msg.type === 'dashcam-flush' || msg.type === 'dashcam-log-flush')) {
     // 异步回执：return true 保持端口；失败/无接收器回 err 仅供诊断，bridge 侧已忽略、不阻断录制。
-    ingest(msg)
+    sendDashcam(msg)
       .then((status) => sendResponse({ ok: status }))
       .catch((e) => sendResponse({ err: String(e) }));
     return true;
@@ -1020,74 +1019,4 @@ function wdCheck() {
       });
     }
   });
-}
-
-/** @type {number} 单批上送体上限（正常批次 256KB/128KB，超限说明调用方异常） */
-const DASHCAM_MAX_BYTES = 16 * 1024 * 1024;
-/** @type {number} dashcam POST 超时；本地接收器无响应时不能把 SW 拖死 */
-const DASHCAM_TIMEOUT_MS = 10000;
-
-/**
- * 从消息里取 dashcam 端口：优先 port；老版本正文只带 url 时，只接受 loopback 主机并取其端口。
- * 非 loopback / 非法 URL 一律回落默认端口——绝不把消息里的主机名当请求目标。
- * @param {{port?:*, url?:*}} msg 上送消息
- * @returns {number}
- */
-function dashcamPortOf(msg) {
-  if (msg.port !== undefined && msg.port !== null && msg.port !== '') {
-    return normalizePort(msg.port);
-  }
-  if (typeof msg.url === 'string') {
-    try {
-      const u = new URL(msg.url);
-      if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) {
-        return normalizePort(u.port || 7391);
-      }
-    } catch (e) {
-      // 非法 URL：回落默认端口
-    }
-  }
-  return 7391;
-}
-
-/**
- * 把一批 NDJSON 报文 POST 到本机 dashcam（固定 127.0.0.1:<port>/ingest|log）。
- * URL 由端口拼死，消息体里的 url 只在老壳兼容时用来取端口，不能决定主机/路径。
- * @param {{type?:string, port?:*, url?:*, session?:string, ndjson?:string, uid?:string, startTs?:number, note?:string, done?:boolean, run?:string}} msg
- * @returns {Promise<number>} HTTP 状态码
- */
-async function ingest(msg) {
-  const path = msg.type === 'dashcam-log-flush' ? 'log' : 'ingest';
-  const url = `http://127.0.0.1:${dashcamPortOf(msg)}/${path}`;
-  // 最后一道脱敏：即使跑的是旧远程体（自身不含脱敏），落盘前也把 token 字段换成 ***。
-  const body = redactJsonText(String(msg.ndjson || ''));
-  if (body.length > DASHCAM_MAX_BYTES) throw new Error('dashcam payload too large');
-  const uid = /^[A-Za-z0-9_-]{1,32}$/.test(String(msg.uid || '')) ? String(msg.uid) : 'anon';
-  const session = /^[A-Za-z0-9._-]{1,120}$/.test(String(msg.session || ''))
-    ? String(msg.session)
-    : '';
-  const run = /^[A-Za-z0-9._-]{1,120}$/.test(String(msg.run || '')) ? String(msg.run) : '';
-  const start = Number.isFinite(Number(msg.startTs)) ? String(Math.trunc(Number(msg.startTs))) : '';
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), DASHCAM_TIMEOUT_MS);
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/x-ndjson',
-        'x-session': session,
-        'x-run': run,
-        'x-uid': uid,
-        'x-start': start,
-        // HTTP 头只能携 Latin-1；note 可能含中文，必须 percent 编码，dashcam 侧 decodeURIComponent。
-        'x-note': encodeURIComponent(String(msg.note || '').slice(0, 200)),
-        'x-done': msg.done ? '1' : '',
-      },
-      body: body,
-      signal: ctl.signal,
-    });
-    return res.status;
-  } finally {
-    clearTimeout(timer);
-  }
 }

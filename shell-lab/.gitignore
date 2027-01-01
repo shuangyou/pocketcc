@@ -1,0 +1,15 @@
+# 下载缓存与临时产物（游戏 bundle 随版本变，不入库；凭证文件绝不入库）
+cache/
+build/
+boot-run.log
+*.log
+creds*.json
+cred*.json
+种田_*.txt
+# 每账号目录（含凭证/存储，绝不入库）
+accounts/
+# Rust 构建产物与临时目录
+rust/target/
+rust/tmp/
+updates/
+deploy/data/

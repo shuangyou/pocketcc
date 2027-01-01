@@ -36,7 +36,7 @@ background.js(SW) = 唯一出网口：dashcam fetch 转发 + 升级状态机
 
 - feats 之间不得互相 import；公共逻辑下沉 `core/`。
 - **分层闸门**：`npm run arch`（dependency-cruiser，配置 `.dependency-cruiser.cjs`）强制执行上面两条（core 不回引 feats、feats 间不互 import），当前**无豁免基线**。跨 feat 复用的「常量真相 + 纯查询」下沉**薄底座**（`core/map.js` 地图、`core/item.js` 物品、`core/march.js` 行军）——范式：只收口真相/查询/只读发包骨架，**不聚合玩法动词**；feat 私货（UI 配色/筛选树/扫描调参如 `FILTER_TREE`/`SCAN_GRID`/`DEFAULTS`）留在 `feats/`，不发协议的聚合不下沉。
-- `remote.entry.js` 是远程体的唯一装配点：import 顺序即加载顺序（net → feat → boot），并把 bus/game/storage/reactor 等挂到 `window.pocketcc` 调试面。壳（`shell.js`）只做取包/exec/降级，不承载玩法与面板。
+- `remote.entry.js` 是远程体入口（import `features.entry.js` → boot，并把 bus/game/storage/reactor 等挂到 `window.pocketcc` 调试面）；`features.entry.js` 是共享功能装配清单（net → feat → system），import 顺序即加载顺序，extension 远程体 / shell-lab 沙盒 / cockpit 面板共用。壳（`shell.js`）只做取包/exec/降级，不承载玩法与面板。
 - 游戏 bundle 内部符号知识（模块注册名、类属性链、枚举成员名、配置表名）**一律收口 `core/game-api.js`（ACL 防腐层）**，业务层只依赖能力 API（l10n/nav/gameData/gameConf/bits/session），不得在 feat 里直接 `game.get` 或裸写符号链。
 
 ## 三端适配架构规范（PC / Android / iOS）
@@ -58,7 +58,7 @@ background.js(SW) = 唯一出网口：dashcam fetch 转发 + 升级状态机
 
 1. 建文件 `extension/src/feats/<分组>/<玩法>.js`（分组：daily/activity/battle/chat/map/hotkey）。
 2. 在 `core/menu.js` 菜单树挂载：声明分组、label、是否 `showFields`。
-3. 在 `remote.entry.js` 追加 import。
+3. 在 `features.entry.js` 追加 import。
 4. 通过 `reactor.register(spec)` 声明式注册，spec 必含 `label/storageKey/defaults/toModuleCfg`（面板描述符），按需实现 `install/configure/run/pause` 钩子与 `scenes` 门控（如限定 Home/NWorldMap）。`toModuleCfg` 是硬性契约：`core/registry.js` 的 applyFeature 对**每个** reactor 功能无条件调该钩子把面板 cfg 归一成运行时 cfg，即便玩法无可调参数也要声明为 `(c) => ({ enabled: !!(c && c.enabled) })`——缺声明会在面板翻开关的 DOM change 回调里报（旧写法直接抛 `TypeError` 且不经 createLog、日志零痕迹；现已收口为 warn 降级，但除 `enabled` 外的字段会永远停在默认值）。
 5. 战斗模式语义上强制下线玩法类 feat（沿用既有门控，不自造开关）。
 

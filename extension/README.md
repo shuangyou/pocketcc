@@ -119,7 +119,8 @@ extension/
 ├─ dist/                     esbuild 产物（gitignore，不入库）
 └─ src/                      共 5 个壳侧入口 + 1 个远程体入口 + popup
    ├─ shell.js               MAIN 薄壳入口（document_idle）：取本地就绪的远程体 → exec → 报错即降级跑包内基线
-   ├─ remote.entry.js        远程体入口（= dist/remote.js）；import 顺序即加载顺序：底座 → feats → boot；末段把 core 工具并入 window.pocketcc
+   ├─ features.entry.js     共享功能装配清单（底座 + feats + system，单一真相源；remote.entry / shell-lab / cockpit 共用）
+   ├─ remote.entry.js        远程体入口（= dist/remote.js）；import features.entry → boot；末段把 core 工具并入 window.pocketcc
    ├─ page-boot.js           ISOLATED 引导（document_start）：world:"MAIN" 不被支持时，把反节流与壳以 <script> 注入页面
    ├─ anti-throttle.js       document_start 反节流（MAIN，早于壳与游戏）；挂 window.pocketccAntiThrottle
    ├─ bridge.js              ISOLATED 入口（chrome.storage 代理 + 转发 background + 中继升级状态）
@@ -644,7 +645,7 @@ pocketcc.storage.get('pocketcc.feat.allianceRally'); // 读某一个功能的配
 ## 开发约定
 
 - 日志统一 `[POCKETCC://模块] 英文消息`；info=生命周期、debug=逐条调度、warn=异常/被拒。
-- 加功能 = 建目录 `feats/<类别>/<name>/`，在 `index.js` 调 `reactor.register(spec)`（含面板 descriptor）、契约号收在 `constants.js`，**再在 `core/menu.js` 菜单树挂节点、`remote.entry.js` 加 import**（两处登记缺一则功能不出现/不加载）；UI 渲染与配置存取零改动。spec 靠 `kinds`/`places` 声明在哪个世界跑、靠 `offInCombat` 声明是否让位于战斗模式，配置结构要演化就加 `version` + `migrate(cfg, fromVersion)`。
+- 加功能 = 建目录 `feats/<类别>/<name>/`，在 `index.js` 调 `reactor.register(spec)`（含面板 descriptor）、契约号收在 `constants.js`，**再在 `core/menu.js` 菜单树挂节点、`features.entry.js` 追加 import**（两处登记缺一则功能不出现/不加载）；UI 渲染与配置存取零改动。spec 靠 `kinds`/`places` 声明在哪个世界跑、靠 `offInCombat` 声明是否让位于战斗模式，配置结构要演化就加 `version` + `migrate(cfg, fromVersion)`。
 - 判据不靠假设：新 feat 落地后用真人录制对拍核验写动作——`scripts/verify-manifests/<id>.mjs` + `npm run verify:<feat>`（见 [replay-conformance 技能](../skills/replay-conformance/SKILL.md)），协议号须与 `scripts/protocol/` 注册表同源，闸门由 `npm test` 断言。
 - **壳文件禁改清单**：`shell.js` / `bridge.js` / `background.js` / `anti-throttle.js` / `popup.js` 属本地壳，改了就得让所有人重新加载扩展——新增玩法/面板能力一律只挂远程体侧（`remote.entry.js` 及其依赖），架构红线由 `.dependency-cruiser.cjs` 的禁边守住（壳不得 import `feats/**` 与 `core/ui/**`）。
 - feat 只读游戏态、只发包，绝不调用游戏 Update/Delete 改写本地数据；生命周期完全让渡给 reactor（不手写 `off()`，一律 `ctx.on.*` 托管退订）。
