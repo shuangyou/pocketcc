@@ -577,3 +577,10 @@ node scripts/boot.mjs 20000 --net --ws \
 - **对象内存拆解**：`(object properties) 152.6MB` 中 ≥4KB 的 69.6MB 归 9,318 个普通 Object；普通 Object 484,616 个 self 21.8MB，Array 501,976 个 self 15.3MB，`(object elements) 39.6MB`；主要为配置表行对象/数组（`config_optim2` 约 24MB 原文解析后的数据）。
 - **原型试验（失败）**：在临时 cache 的 Script 中把 `parseTable` 收到的表原文做 `JSON.parse(JSON.stringify(e))` 扁平化，试图切断 45.5MB 原串被 sliced string 引用；实测能正常登录到 Home，但 heap used **599.6MB**（比基线 577.5MB 更高）、RSS avg 709.6MB，说明复制整表原文反而增加对象/字符串占用，放弃该方案。
 - **后续可试**：给 `TableManager` 打表使用埋点（哪些表被 `getTableGroup`/`getTableDataById` 访问、表大小）评估“跳过无用表”的收益；否则配置/状态对象只能在游戏数据加载层改写，宿主/V8 层无低风险压缩空间。
+
+### 2027-01-01 · 配置表使用埋点 + 跳过无用表试验
+
+- **埋点结果**（临时 cache 给 `TableManager.getTableGroup` / `getTableDataById` / `doLoadProcess` 加统计）：共 **1348 张表**，原文总 chars **21,665,001**；运行中被访问 **124 张**（约 12.0M chars），**未访问 1224 张**（约 9.66M chars，占原文 44.6%）。访问最多的表：`reward` 3.0M chars、`building` 2.26M、`item` 1.83M、`army` 1.49M；未访问大表：`pve_monster` 0.96M、`escort_truck` 0.35M、`hero_awakening_maxUpgrade` 0.34M、`radar_event` 0.26M 等。
+- **试验 A（只跳过未访问表）**：在 `doLoadProcess` 加 allowlist 只保留 124 张使用表，登录/Home 正常（`bootErrors=0`、Home），但 `heap used=576.6MB`（基线约 576–577MB），**几乎无收益**；原因：原加载器本来就是懒解析，未访问表根本没解析成对象，只作为 raw 字符串切片存在；且 124 张已用表的切片仍持有 45.5MB 整串原串。
+- **试验 B（跳过未用表 + 扁平化已用表 raw）**：`heap used=589.4MB`，反而更差（复制已用表原文增加 ~13MB）。
+- **结论**：`array 197MB + object 73MB` 基本全部来自**实际被使用的 124 张表**的解析结果；跳过未用表无法降低对象堆内存。要实质下降只能在游戏数据访问层改成紧凑结构/裁剪已用表内容，或者走 Rust 完整协议重写；当前方案保留现状。
