@@ -1,4 +1,5 @@
 // Rust 宿主 dashcam flush 实测：mock 接收器 7392，通过控制 API 打开 dashcam 后检查 POST
+// 用法：node rust/dashcam-selftest.mjs
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';

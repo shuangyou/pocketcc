@@ -173,7 +173,7 @@
     - 后台线程（`--update-url` 或 `PCC_UPDATE_URL` 配置）：拉 `<base>/headless.json`（同 `parseLatest` 字段 `latest/file/sha256/sig`）→ 比较版本/摘要（release 只认更高版本；dev/snapshot 同版本不同摘要也更新）→ 下载相对路径正文（拒绝绝对/`..`/反斜杠/查询等）→ 校验 SHA-256 + ECDSA → 写 `bundle.js` + `cache.json`（下次启动生效，pending restart），失败保留旧版本；
     - 参数：`--update-url`、`--update-pubkey`（测试可注入临时公钥，生产默认内置更新公钥）、`--update-dir`（默认 `shell-lab/updates`）、`--update-interval-ms`（默认 4h）、`PCC_CHANNEL`；
   - 新增发布脚本 [scripts/pack-headless.mjs](shell-lab/scripts/pack-headless.mjs)：读取 `build/pcc-sandbox.js`，用仓库 `.update-sign-key.pem`（或 `--sign-key`）按扩展同格式签名，产出 `build/headless-update/headless.json` + `pocketcc-headless-<ver>.js`；
-  - 新增自测 [rust/test-updater.mjs](shell-lab/rust/test-updater.mjs)（临时 P-256 密钥 + 本地 HTTP 服务，跑三次 shell-host）：
+  - 新增自测 [rust/updater-selftest.mjs](shell-lab/rust/updater-selftest.mjs)（临时 P-256 密钥 + 本地 HTTP 服务，跑三次 shell-host）：
     - run1：`from=baseline`，后台 `[update] downloaded v9.9.9 (verified; ready, pending restart)`；
     - run2：`from=cache ver=9.9.9`（路径为 `updates/bundle.js`），`[update] uptodate v9.9.9`；
     - run3：篡改 `bundle.js` → `cached bundle sha mismatch; fallback baseline`，继续用基线并重新下载验签覆盖；
@@ -195,7 +195,7 @@
 - **收尾：更新/重启/抓包/测量/单容器多账号/CI（2027-01-01）**：
   - **控制 API 更新与重启**：Rust 直接处理 `GET /api/update/state`（当前 updateUrl/channel/intervalMs/cache from/ver/sha256/path）、`POST /api/update/check`（立即拉清单检查，返回最新 state）、`POST /api/restart`（回 `{ok:true,restarting:true}` 后 200ms 退出进程）；实测三者均 200，restart 后进程退出；
   - **实例重启/自启动**：`serve-cockpit.mjs` 新增 `POST /api/instances/restart {alias}`（杀掉托管子进程，800ms 后在原端口重新 spawn，下次启动加载新 bundle）；支持 `--autostart alias1,alias2` / `PCC_AUTOSTART_ALIASES` 在 cockpit 启动时自动拉起账号；`rustBin` 按平台选 `shell-host(.exe)`、优先 release；实测：autostart 启动 test1（pid 3188），restart 后 pid 变 39328、端口 8810 不变；
-  - **dashcam flush 真 POST**：Rust 新增 `op_host_dashcam_post(port, path, headers_json, body)`（写临时 body 文件，`curl -X POST -H ... --data-binary @file` 发往 `127.0.0.1:<port>/ingest|log`）；deno-boot `__pccDashcamFlush` 构造 `content-type/x-session/x-run/x-uid/x-start/x-note/x-done` 头并更新 `__hostDashcamStats`；`rust/test-dashcam.mjs` 实测（mock 7392）：`cfgResp ok:true`，收到 ingest 1 批 3 行 + log 1 批 10 行，头带真实 `session=7546286901739-...`、`uid=7546286901739`；
+  - **dashcam flush 真 POST**：Rust 新增 `op_host_dashcam_post(port, path, headers_json, body)`（写临时 body 文件，`curl -X POST -H ... --data-binary @file` 发往 `127.0.0.1:<port>/ingest|log`）；deno-boot `__pccDashcamFlush` 构造 `content-type/x-session/x-run/x-uid/x-start/x-note/x-done` 头并更新 `__hostDashcamStats`；`rust/dashcam-selftest.mjs` 实测（mock 7392）：`cfgResp ok:true`，收到 ingest 1 批 3 行 + log 1 批 10 行，头带真实 `session=7546286901739-...`、`uid=7546286901739`；
   - **凭证轮换**：`__pccRefreshCredential` 现在会把最新 token/qqCode 写回 `accounts/<alias>/cred.json` 对应记录；
   - **bridge 持久化修复**：加载 storage.json 时不再把 bridge 值 `String()` 化（之前会把对象配置变成 `"[object Object]"`），保留原 JSON 值；
   - **M4 测量（Windows debug 版）**：`scripts/measure-rust.mjs --run-ms 35000` → `build/m4-rust.json` + `build/m4-rust.log`：

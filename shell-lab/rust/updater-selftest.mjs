@@ -1,5 +1,5 @@
 // Rust 宿主 headless bundle 更新链路自测：生成临时密钥对/清单/HTTP 服务，跑两次 shell-host
-// 用法：node rust/test-updater.mjs
+// 用法：node rust/updater-selftest.mjs
 import { generateKeyPairSync, createHash, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
