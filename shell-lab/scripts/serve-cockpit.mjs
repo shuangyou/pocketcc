@@ -42,7 +42,7 @@ const channel = String(process.env.PCC_CHANNEL || 'dev').trim();
 globalThis.__PCC_CHANNEL__ = channel;
 
 // 动态 import：先设 __PCC_CHANNEL__，让 constants/accounts-io 的 CRED_KEY 与 popup bundle 同通道
-const { CRED_KEY } = await import('../../extension/src/core/constants.js');
+const { CRED_KEY, STARTUP_KEY } = await import('../../extension/src/core/constants.js');
 const { normalizeDoc } = await import('../../extension/src/core/accounts-io.js');
 const { createAccountStore, DEFAULT_ACCOUNTS_DIR, listAccounts, validateAlias } =
   await import('./lib/account-store.mjs');
@@ -559,10 +559,39 @@ server.listen(port, host, () => {
       }
     })
     .catch(() => {});
-  const autostart = String(opt['--autostart'] || process.env.PCC_AUTOSTART_ALIASES || '')
+  // 包启动时随起的账号：--autostart/PCC_AUTOSTART_ALIASES 指定别名 + 账号管理页（扩展 popup）
+  // 保存的「开机自启」勾选（STARTUP_KEY.uids，按 uid 映射到账号目录；delaySec/pinned 是浏览器标签专用参数，本机实例忽略）
+  const autostart = [];
+  const seenAlias = new Set();
+  const addAlias = (a) => {
+    if (!a || seenAlias.has(a)) return;
+    seenAlias.add(a);
+    autostart.push(a);
+  };
+  String(opt['--autostart'] || process.env.PCC_AUTOSTART_ALIASES || '')
     .split(',')
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .forEach(addAlias);
+  try {
+    const prefs = loadWebStore()[STARTUP_KEY];
+    const wantedUids = new Set(
+      (prefs && Array.isArray(prefs.uids) ? prefs.uids : []).map(String).filter(Boolean),
+    );
+    if (wantedUids.size) {
+      const byUid = new Map();
+      for (const a of listAccounts(accountsDir)) {
+        const uid = String(a.uid || '');
+        if (!uid || !wantedUids.has(uid)) continue;
+        // 同一 uid 可能因测试目录存在多个别名：只取最近更新的一个，避免同账号双进程互踢
+        const prev = byUid.get(uid);
+        if (!prev || (a.updatedAt || 0) > (prev.updatedAt || 0)) byUid.set(uid, a);
+      }
+      for (const a of byUid.values()) addAlias(a.alias);
+    }
+  } catch (e) {
+    console.warn('[cockpit] 读取账号管理页自启设置失败:', (e && e.message) || e);
+  }
   for (const rawAlias of autostart) {
     try {
       const alias = validateAlias(rawAlias);
