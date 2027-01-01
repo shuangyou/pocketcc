@@ -46,6 +46,7 @@ jobs:
         run: |
           mkdir -p dist/shell-host-linux-x64/build/web
           cp shell-lab/rust/target/release/shell-host dist/shell-host-linux-x64/shell-host
+          cp shell-lab/rust/target/release/pocketcc-cockpit dist/shell-host-linux-x64/pocketcc-cockpit
           cp shell-lab/rust/build/deno-boot.js dist/shell-host-linux-x64/build/deno-boot.js
           cp shell-lab/build/pcc-sandbox.js dist/shell-host-linux-x64/build/pcc-sandbox.js
           cp -r shell-lab/build/web/. dist/shell-host-linux-x64/build/web/

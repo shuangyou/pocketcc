@@ -215,3 +215,21 @@ Tailscale ──► 手机（一个书签）──► cockpit :8790（唯一映�
 - 游戏入口：`https://warh5.rivergame.net/webgame/index.html`（`extension/src/core/constants.js` 的 `GAME_HOME`）。
 - 游戏引擎：Cocos（`cc.Node` / CCGame 可见性门控 / Creator 2.x 特征，见 anti-throttle.js 注释）。
 - 本目录约定：`scripts/` 放实验代码，`cache/` 只存下载的游戏资源（**不执行**），路径以参数传入。
+
+## Rust 管理端（无 Node 运行时依赖）
+
+`rust/target/<profile>/pocketcc-cockpit(.exe)` 是 Rust 重写的 cockpit 管理端，静态页面（cockpit/账号/功能面板）已编译进二进制，内部管理 `shell-host` 实例，不再需要 Node：
+
+```powershell
+# 构建（先确保 build/web 与 web/cockpit 已有产物）
+cargo build --release --manifest-path shell-lab/rust/Cargo.toml
+
+# 运行（默认 accounts=<root>/accounts，管理 http://127.0.0.1:8790/）
+shell-lab\rust\target\release\pocketcc-cockpit.exe
+
+# 注册 Windows 登录自启（HKCU Run/PocketCC，启动后自动打开管理页）
+shell-lab\rust\target\release\pocketcc-cockpit.exe --install-autostart --open-browser
+shell-lab\rust\target\release\pocketcc-cockpit.exe --uninstall-autostart
+```
+
+支持参数：`--root <shell-lab 根>`、`--accounts-dir`、`--rust-bin`、`--instance-base-port`、`--update-url`、`--autostart`、`--host/--port`、`--open-browser`、`--install-autostart/--uninstall-autostart`；环境变量 `PCC_CHANNEL`、`PCC_UPDATE_URL`、`PCC_UPDATE_PUBKEY`、`PCC_AUTOSTART_ALIASES`、`PCC_INSTANCE_API`。原有 Node 版 `scripts/serve-cockpit.mjs` 保留作为对照/回退。

@@ -1680,6 +1680,7 @@ dependencies = [
  "base64",
  "deno_core",
  "p256",
+ "serde_json",
  "sha2",
  "tokio",
  "tungstenite",
