@@ -27,9 +27,6 @@
         ? '运行中 · ' + esc(inst.scene || '—') + (inst.pccInstalled ? ' · 已接入协议' : ' · 登录中')
         : '<span class="err">离线 / 未启动</span>'
       : '未接入';
-    var panelLink = inst
-      ? ' · <a class="alias" href="/panel?alias=' + encodeURIComponent(a.alias) + '">功能配置</a>'
-      : '';
     var lifecycle = '';
     if (inst && inst.online && inst.managed) {
       lifecycle =
@@ -46,7 +43,6 @@
       '<a class="alias" href="/accounts">' +
       esc(a.alias) +
       '</a>' +
-      panelLink +
       lifecycle +
       '</div>' +
       '<div class="kv">' +
@@ -71,6 +67,9 @@
       '<span class="k">实例状态</span><span class="v">' +
       status +
       '</span>' +
+      '<span class="k">功能配置</span><span class="v"><a href="/panel?alias=' +
+      encodeURIComponent(a.alias) +
+      '">打开功能配置页</a></span>' +
       '</div></div>'
     );
   }
