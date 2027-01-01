@@ -78,6 +78,20 @@
             background: rgba(120, 180, 255, 0.18);
             color: var(--head);
         }
+        .btn.small {
+            padding: 3px 10px;
+            font-size: 12px;
+            border-radius: 6px;
+            white-space: nowrap;
+        }
+        .btn:hover {
+            border-color: rgba(120, 180, 255, 0.8);
+            background: rgba(120, 180, 255, 0.22);
+        }
+        .btn:disabled {
+            opacity: 0.55;
+            cursor: default;
+        }
         .grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));

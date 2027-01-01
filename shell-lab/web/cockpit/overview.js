@@ -30,10 +30,14 @@
     var lifecycle = '';
     if (inst && inst.online && inst.managed) {
       lifecycle =
-        ' <button class="alias" data-act="stop" data-alias="' + esc(a.alias) + '">停止</button>';
+        ' <button class="btn small" data-act="stop" data-alias="' +
+        esc(a.alias) +
+        '">停止</button>';
     } else if (!inst || !inst.online) {
       lifecycle =
-        ' <button class="alias" data-act="start" data-alias="' + esc(a.alias) + '">启动</button>';
+        ' <button class="btn primary small" data-act="start" data-alias="' +
+        esc(a.alias) +
+        '">启动</button>';
     }
     return (
       '<div class="card">' +
@@ -173,5 +177,5 @@
     refresh();
   });
   refresh();
-  setInterval(refresh, 5000);
+  setInterval(refresh, 60000);
 })();
