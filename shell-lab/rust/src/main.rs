@@ -929,6 +929,16 @@ fn main() {
     let account_dir = format!("{}/{}", accounts_dir, opt_account);
     let cred_path = format!("{}/cred.json", account_dir);
     let update_dir = opt_update_dir.trim_end_matches('/').to_string();
+    // 可选用环境变量追加 V8 flags（如 PCC_V8_FLAGS="--max-old-space-size=300 --optimize-for-size"），须在创建 isolate 前生效
+    if let Ok(flags) = std::env::var("PCC_V8_FLAGS") {
+        let parts: Vec<String> = flags.split_whitespace().map(|s| s.to_string()).collect();
+        if !parts.is_empty() {
+            let mut argv = vec!["shell-host".to_string()];
+            argv.extend(parts);
+            let _ = deno_core::v8_set_flags(argv);
+            eprintln!("[v8] flags applied from PCC_V8_FLAGS");
+        }
+    }
     let _ = std::fs::create_dir_all(&opt_tmp_dir);
     let _ = PROC_START.set(std::time::Instant::now());
     let _ = UPDATE_DIR_G.set(update_dir.clone());
@@ -1180,6 +1190,21 @@ try {
 "#,
     )
     .expect("asset probe failed");
+
+    {
+        let hs = rt.v8_isolate().get_heap_statistics();
+        let mb = |n: usize| n as f64 / 1048576.0;
+        eprintln!(
+            "[heap] used_mb={:.1} total_mb={:.1} physical_mb={:.1} executable_mb={:.1} external_mb={:.1} malloced_mb={:.1} limit_mb={:.1}",
+            mb(hs.used_heap_size()),
+            mb(hs.total_heap_size()),
+            mb(hs.total_physical_size()),
+            mb(hs.total_heap_size_executable()),
+            mb(hs.external_memory()),
+            mb(hs.malloced_memory()),
+            mb(hs.heap_size_limit())
+        );
+    }
 
     Ok::<(), anyhow::Error>(())
     };

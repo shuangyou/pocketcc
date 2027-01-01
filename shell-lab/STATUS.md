@@ -536,3 +536,26 @@ node scripts/boot.mjs 20000 --net --ws \
 - **Node 原生 WebSocket 限制**：实测 Node v24.24.0（undici 7.30.4）`new WebSocket(url, [], { headers })` 的 `headers` 不生效，握手只带固定头 + `user-agent: node`，无 `Origin`。升级 Node 不解（标准 API 无 headers）；真需要头则用 `ws` 包或手写 TLS 握手。
 - **握手探测结论（不充分）**：`server-knight.rivergame.net/s1` 带/不带 Origin 均 404；`knight-docker-server{,2,3,4}` 假 serverId 均 504（Tengine 上游超时），无有效 serverId 无法判定服务端是否校验 Origin；留待 M2 用真实 `serverUrl` 验证。
 - 平台差异记录：浏览器 `PlatformWebgame.initServerAddress` 默认 `GetServerListUrl = https://serverlist-knight.rivergame.net/serverList`，而 `GameStart` 实际请求落到 `appServerListServlet`（`NetLineBiz`/`appConfigTask` 切换域后），以实际抓包为准。
+
+---
+
+## 2027-01-01 · 单进程多 isolate 可行性分析（内存优化方向）
+
+**背景**：当前为 `pocketcc-cockpit`（Rust 管理端，无 Node 运行时）+ 每账号一个 `shell-host` 进程。单实例 debug 实测 RSS 平均约 722MB / 峰值 858MB（60Hz）；帧率三档 60/5/2 后 Home 后运行态 CPU 从约 25.5% 单核降到约 10.9%（约 -57%），但内存基本不变（RSS 平均约 760MB），5 账号线性估算约 4GB+，因此评估「单进程多 isolate」是否值得做。
+
+**结论**：
+
+- **技术上可行**：`deno_core` 允许同进程创建多个 `JsRuntime`（每个独立 V8 isolate + 事件循环），但当前 `shell-host` 是进程级单实例实现，需先完成改造：
+  - 把全局静态状态改为 per-isolate（`OpState`/线程局部/实例 id）：`WS_REG`/`WS_SEQ`、`CTRL_QUEUE`/`CTRL_WAITERS`/`CTRL_SEQ`、`UPDATE_*_G`、`PROC_START`、`DASHCAM_SEQ`；
+  - `main()` 从单账号/单控制口改为多账号实例编排（每 isolate 独立线程/独立 tokio runtime 或独立事件循环），控制 API 按账号隔离或统一调度；
+  - 支持单 isolate 停止/重启/销毁重建，JS panic 需 `catch_unwind`，但 V8 OOM 属 fatal abort 无法可靠隔离；
+  - `deno-boot.js`/`host.js` 的日志、存储、控制口、更新目录按 isolate 注入。
+- **内存节省幅度大概率有限（估计 10%~25%，需实测）**：多 isolate 不能共享可变 JS 堆/对象；每个账号仍需完整加载游戏脚本（8MB + 16MB + 21MB 子包）与配置表（`config_optim2` ~24MB、`zh_cn` ~4.8MB），RSS 大头在 V8 JS 堆，不会变成 1/N；多进程之间操作系统本来已共享只读二进制/代码页，单进程主要省进程控制块、重复运行时与线程栈等。
+- **风险**：一个 isolate OOM/原生崩溃会带崩全部账号（现有每账号进程模型天然故障隔离）；GC/大堆并发标记可能互相影响延迟；单账号重启与状态清理复杂。
+- **更划算的优先顺序（先测再决定是否重构）**：
+  1. 测清内存构成：增加 V8 heap statistics（`[heap] used/total/physical/executable/external/malloced/limit`）与 release 构建对比；
+  2. 试 V8 内存参数：`PCC_V8_FLAGS`（如 `--max-old-space-size=...`、`--optimize-for-size`、`--max-semi-space-size`）+ 空闲 2Hz 后主动 GC/`low_memory_notification`；
+  3. 评估精简游戏加载面（无头壳是否必须加载两个 16/21MB subpack — 潜力最大的单点）；
+  4. 若仍要做单进程多 isolate：保留进程模式/单进程模式双实现（如 `shell-host --accounts a1,a2`），先 2 账号对比，实测节省 ≥30% 再默认切。
+
+**状态**：结论已记录；按上述优先顺序继续做低风险测量（release、V8 heap、V8 flags、subpack 评估）。
