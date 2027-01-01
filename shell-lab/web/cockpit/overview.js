@@ -177,5 +177,5 @@
     refresh();
   });
   refresh();
-  setInterval(refresh, 60000);
+  setInterval(refresh, 10000);
 })();
