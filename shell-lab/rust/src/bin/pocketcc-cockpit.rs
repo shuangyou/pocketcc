@@ -91,6 +91,9 @@ struct Config {
     update_pubkey: String,
     autostart: Vec<String>,
     open_browser: bool,
+    fetch_cache: bool,
+    fetch_cache_only: bool,
+    no_auto_fetch_cache: bool,
 }
 
 struct Managed {
@@ -186,6 +189,9 @@ impl Config {
         let mut open_browser = false;
         let mut install_auto = false;
         let mut uninstall_auto = false;
+        let mut fetch_cache = false;
+        let mut fetch_cache_only = false;
+        let mut no_auto_fetch_cache = false;
         let args: Vec<String> = std::env::args().collect();
         let mut i = 1;
         while i < args.len() {
@@ -247,6 +253,9 @@ impl Config {
                 "--open-browser" => open_browser = true,
                 "--install-autostart" => install_auto = true,
                 "--uninstall-autostart" => uninstall_auto = true,
+                "--fetch-cache" => fetch_cache = true,
+                "--fetch-cache-only" => fetch_cache_only = true,
+                "--no-fetch-cache" => no_auto_fetch_cache = true,
                 _ => {}
             }
             i += 1;
@@ -296,8 +305,207 @@ impl Config {
             update_pubkey,
             autostart: autostart_aliases,
             open_browser,
+            fetch_cache,
+            fetch_cache_only,
+            no_auto_fetch_cache,
         }
     }
+}
+
+// ---- Rust 版游戏入口缓存拉取（替代 Node scripts/fetch-entry.mjs；用系统 curl 下载，无需 Node）----
+fn curl_bin() -> &'static str {
+    if cfg!(windows) {
+        "curl.exe"
+    } else {
+        "curl"
+    }
+}
+
+fn curl_download(url: &str, out: &Path, fresh: bool) -> Result<u16, String> {
+    if !fresh && out.exists() {
+        return Ok(200);
+    }
+    if let Some(parent) = out.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {}", parent.display(), e))?;
+    }
+    let tmp = out.with_file_name(format!(
+        "{}.download.tmp",
+        out.file_name().and_then(|s| s.to_str()).unwrap_or("file")
+    ));
+    let out_s = tmp.to_string_lossy().to_string();
+    let output = Command::new(curl_bin())
+        .args(["-s", "-L", "--max-time", "40", "-o", &out_s, "-w", "%{http_code}", url])
+        .output()
+        .map_err(|e| format!("spawn curl failed: {}", e))?;
+    let status: u16 = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .unwrap_or(0);
+    if status == 200 {
+        if let Err(e) = fs::rename(&tmp, out) {
+            // Windows 上覆盖已存在文件可能失败：先删再改名
+            let _ = fs::remove_file(out);
+            fs::rename(&tmp, out).map_err(|e2| format!("rename failed: {} / {}", e, e2))?;
+        }
+    } else {
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(status)
+}
+
+fn cache_read_text(out: &Path) -> String {
+    fs::read_to_string(out).unwrap_or_default()
+}
+
+fn extract_script_refs(html: &str) -> Vec<String> {
+    let mut refs = Vec::new();
+    let bytes = html.as_bytes();
+    let mut i = 0;
+    while let Some(pos) = html[i..].find("<script") {
+        let start = i + pos;
+        let tag_end = match html[start..].find('>') {
+            Some(e) => start + e,
+            None => break,
+        };
+        let tag = &html[start..tag_end];
+        for quote in ['"', '\''] {
+            let pat = format!("src={}{}", quote, "");
+            if let Some(sp) = tag.find(&pat) {
+                let val_start = sp + pat.len();
+                if let Some(end_rel) = tag[val_start..].find(quote) {
+                    let val = &tag[val_start..val_start + end_rel];
+                    if !val.is_empty() {
+                        refs.push(val.to_string());
+                    }
+                }
+            }
+        }
+        i = tag_end + 1;
+        if i >= bytes.len() {
+            break;
+        }
+    }
+    refs
+}
+
+fn extract_engine_refs(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(pos) = html[i..].find("cocos2d-js") {
+        let start = i + pos;
+        if let Some(end_rel) = html[start..].find(".js") {
+            let end = start + end_rel + 3;
+            let cand = &html[start..end];
+            let ok = cand
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_');
+            if ok && !out.contains(&cand.to_string()) {
+                out.push(cand.to_string());
+            }
+            i = end;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn settings_to_json(text: &str) -> Result<String, String> {
+    let marker = "window._CCSettings";
+    let pos = text.find(marker).ok_or("settings 中没有 window._CCSettings")?;
+    let after = &text[pos + marker.len()..];
+    let eq = after.find('=').ok_or("settings 中没有 =")?;
+    let mut body = after[eq + 1..].trim().to_string();
+    if let Some(stripped) = body.strip_suffix(';') {
+        body = stripped.trim().to_string();
+    }
+    let re = regex::Regex::new(r"([{,]\s*)([A-Za-z_$][\w$]*)\s*:")
+        .map_err(|e| format!("regex: {}", e))?;
+    Ok(re
+        .replace_all(&body, "${1}\"${2}\":")
+        .to_string())
+}
+
+fn fetch_entry_cache(cache_dir: &Path) -> Result<(), String> {
+    let base = "https://warh5.rivergame.net/webgame/";
+    let join_url = |rel: &str| -> String {
+        format!("{}{}", base, rel.trim_start_matches('/'))
+    };
+    let index_path = cache_dir.join("index.html");
+    println!("[cache] fetching game entry cache -> {}", cache_dir.display());
+    let st = curl_download(&join_url("index.html"), &index_path, true)?;
+    if st != 200 {
+        return Err(format!("index.html HTTP {}", st));
+    }
+    let index_text = cache_read_text(&index_path);
+    let mut refs = extract_script_refs(&index_text);
+    refs.extend(extract_engine_refs(&index_text));
+    let mut seen = std::collections::HashSet::new();
+    let mut fetched = 0usize;
+    let mut ordered = Vec::new();
+    for r in refs {
+        if r.starts_with("http:") || r.starts_with("https:") || r.starts_with("//") {
+            continue;
+        }
+        if seen.insert(r.clone()) {
+            ordered.push(r);
+        }
+    }
+    let mut settings_rel: Option<String> = None;
+    for rel in &ordered {
+        let out = cache_dir.join(rel);
+        let status = curl_download(&join_url(rel), &out, false)?;
+        if status == 200 {
+            if rel.contains("settings.") && rel.ends_with(".js") {
+                settings_rel = Some(rel.clone());
+            }
+            let bytes = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+            println!("[cache]   {} -> {} bytes", rel, bytes);
+            fetched += 1;
+        } else {
+            println!("[cache]   {} -> HTTP {}", rel, status);
+        }
+    }
+    if let Some(settings_rel) = settings_rel {
+        let text = cache_read_text(&cache_dir.join(&settings_rel));
+        let json = settings_to_json(&text)?;
+        let settings: Value = serde_json::from_str(&json)
+            .map_err(|e| format!("settings 解析失败（{}）：{}", settings_rel, e))?;
+        let mut extra: Vec<String> = Vec::new();
+        if let Some(list) = settings.get("jsList").and_then(|v| v.as_array()) {
+            for item in list {
+                if let Some(s) = item.as_str() {
+                    extra.push(format!("src/{}", s));
+                }
+            }
+        }
+        if let Some(bv) = settings.get("bundleVers").and_then(|v| v.as_object()) {
+            for (name, ver_val) in bv {
+                if let Some(ver) = ver_val.as_str() {
+                    extra.push(format!("assets/{}/config.{}.json", name, ver));
+                    extra.push(format!("assets/{}/index.{}.js", name, ver));
+                }
+            }
+        }
+        for rel in extra {
+            if !seen.insert(rel.clone()) {
+                continue;
+            }
+            let out = cache_dir.join(&rel);
+            let status = curl_download(&join_url(&rel), &out, false)?;
+            if status == 200 {
+                let bytes = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+                println!("[cache]   {} -> {} bytes", rel, bytes);
+                fetched += 1;
+            } else {
+                println!("[cache]   {} -> HTTP {}", rel, status);
+            }
+        }
+    } else {
+        println!("[cache] 未找到 settings 脚本，跳过 jsList/bundleVers");
+    }
+    println!("[cache] done: {} files in {}", fetched, cache_dir.display());
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -1389,6 +1597,25 @@ fn main() {
         managed: Mutex::new(HashMap::new()),
         inst_lock: Mutex::new(()),
     });
+    // 没有 Node 环境时：cache/index.html 缺失或显式 --fetch-cache 时由 Rust 拉取游戏入口缓存
+    let cache_dir = state.cfg.root.join("cache");
+    let need_fetch = state.cfg.fetch_cache
+        || state.cfg.fetch_cache_only
+        || (!state.cfg.no_auto_fetch_cache && !cache_dir.join("index.html").exists());
+    if need_fetch {
+        match fetch_entry_cache(&cache_dir) {
+            Ok(()) => {}
+            Err(e) => {
+                eprintln!("[cache] 拉取失败: {}", e);
+                if state.cfg.fetch_cache_only {
+                    std::process::exit(1);
+                }
+            }
+        }
+        if state.cfg.fetch_cache_only {
+            return;
+        }
+    }
     let bind = format!("{}:{}", state.cfg.host, state.cfg.port);
     let listener = match TcpListener::bind(&bind) {
         Ok(l) => l,
