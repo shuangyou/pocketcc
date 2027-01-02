@@ -2,6 +2,8 @@
 // 单二进制内置 cockpit / 账号管理 / 功能面板静态页，管理多账号 Rust shell-host 实例。
 #[path = "../cockpit_accounts.rs"]
 mod cockpit_accounts;
+#[path = "../http_client.rs"]
+mod http_client;
 use cockpit_accounts as acc;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -108,6 +110,7 @@ struct AppState {
     cfg: Config,
     managed: Mutex<HashMap<String, Managed>>,
     inst_lock: Mutex<()>,
+    cache_status: Mutex<Value>,
 }
 
 impl AppState {
@@ -312,15 +315,7 @@ impl Config {
     }
 }
 
-// ---- Rust 版游戏入口缓存拉取（替代 Node scripts/fetch-entry.mjs；用系统 curl 下载，无需 Node）----
-fn curl_bin() -> &'static str {
-    if cfg!(windows) {
-        "curl.exe"
-    } else {
-        "curl"
-    }
-}
-
+// ---- Rust 版游戏入口缓存拉取（替代 Node scripts/fetch-entry.mjs；纯 Rust HTTP，无 curl/Node 依赖）----
 fn curl_download(url: &str, out: &Path, fresh: bool) -> Result<u16, String> {
     if !fresh && out.exists() {
         return Ok(200);
@@ -328,29 +323,21 @@ fn curl_download(url: &str, out: &Path, fresh: bool) -> Result<u16, String> {
     if let Some(parent) = out.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {}", parent.display(), e))?;
     }
+    let resp = http_client::request("GET", url, &[], None)?;
     let tmp = out.with_file_name(format!(
         "{}.download.tmp",
         out.file_name().and_then(|s| s.to_str()).unwrap_or("file")
     ));
-    let out_s = tmp.to_string_lossy().to_string();
-    let output = Command::new(curl_bin())
-        .args(["-s", "-L", "--max-time", "40", "-o", &out_s, "-w", "%{http_code}", url])
-        .output()
-        .map_err(|e| format!("spawn curl failed: {}", e))?;
-    let status: u16 = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse()
-        .unwrap_or(0);
-    if status == 200 {
+    if resp.status == 200 {
+        fs::write(&tmp, &resp.body).map_err(|e| format!("write {}: {}", tmp.display(), e))?;
         if let Err(e) = fs::rename(&tmp, out) {
-            // Windows 上覆盖已存在文件可能失败：先删再改名
             let _ = fs::remove_file(out);
             fs::rename(&tmp, out).map_err(|e2| format!("rename failed: {} / {}", e, e2))?;
         }
     } else {
         let _ = fs::remove_file(&tmp);
     }
-    Ok(status)
+    Ok(resp.status)
 }
 
 fn cache_read_text(out: &Path) -> String {
@@ -426,13 +413,17 @@ fn settings_to_json(text: &str) -> Result<String, String> {
         .to_string())
 }
 
-fn fetch_entry_cache(cache_dir: &Path) -> Result<(), String> {
+fn fetch_entry_cache(
+    cache_dir: &Path,
+    on_progress: &dyn Fn(&str, usize),
+) -> Result<usize, String> {
     let base = "https://warh5.rivergame.net/webgame/";
     let join_url = |rel: &str| -> String {
         format!("{}{}", base, rel.trim_start_matches('/'))
     };
     let index_path = cache_dir.join("index.html");
     println!("[cache] fetching game entry cache -> {}", cache_dir.display());
+    on_progress("index.html", 0);
     let st = curl_download(&join_url("index.html"), &index_path, true)?;
     if st != 200 {
         return Err(format!("index.html HTTP {}", st));
@@ -454,6 +445,7 @@ fn fetch_entry_cache(cache_dir: &Path) -> Result<(), String> {
     let mut settings_rel: Option<String> = None;
     for rel in &ordered {
         let out = cache_dir.join(rel);
+        on_progress(rel, fetched);
         let status = curl_download(&join_url(rel), &out, false)?;
         if status == 200 {
             if rel.contains("settings.") && rel.ends_with(".js") {
@@ -492,6 +484,7 @@ fn fetch_entry_cache(cache_dir: &Path) -> Result<(), String> {
                 continue;
             }
             let out = cache_dir.join(&rel);
+            on_progress(&rel, fetched);
             let status = curl_download(&join_url(&rel), &out, false)?;
             if status == 200 {
                 let bytes = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
@@ -505,7 +498,7 @@ fn fetch_entry_cache(cache_dir: &Path) -> Result<(), String> {
         println!("[cache] 未找到 settings 脚本，跳过 jsList/bundleVers");
     }
     println!("[cache] done: {} files in {}", fetched, cache_dir.display());
-    Ok(())
+    Ok(fetched)
 }
 
 #[cfg(windows)]
@@ -1290,6 +1283,13 @@ fn handle(state: &Arc<AppState>, req: &Req) -> Resp {
     } else if method == "POST" && path == "/api/storage/clear" {
         save_web_store(state, &Map::new());
         Resp::json(200, &json!({"ok": true}))
+    } else if method == "GET" && path == "/api/cache/status" {
+        Resp::json(200, &cache_status_json(state))
+    } else if method == "POST" && path == "/api/cache/fetch" {
+        let body = body_json(req).unwrap_or_else(|_| json!({}));
+        let force = body.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+        start_cache_fetch(state.clone(), force, false);
+        Resp::json(200, &cache_status_json(state))
     } else if method == "GET" && path == "/api/frame-config" {
         Resp::json(200, &json!({"ok": true, "config": load_frame_config(state)}))
     } else if method == "POST" && path == "/api/frame-config" {
@@ -1489,6 +1489,101 @@ fn save_web_store(state: &AppState, obj: &Map<String, Value>) {
     let _ = fs::write(state.web_store_path(), s);
 }
 
+fn set_cache_status(state: &AppState, patch: Value) {
+    if let Ok(mut g) = state.cache_status.lock() {
+        if let (Some(dst), Some(src)) = (g.as_object_mut(), patch.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+    }
+}
+
+fn cache_status_json(state: &AppState) -> Value {
+    let mut v = state
+        .cache_status
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| json!({}));
+    if let Some(o) = v.as_object_mut() {
+        o.insert("ok".into(), json!(true));
+        let cache = state.cfg.root.join("cache");
+        o.insert("hasCache".into(), json!(cache.join("index.html").exists()));
+        o.insert("cacheDir".into(), json!(path_str(&cache)));
+    }
+    v
+}
+
+fn start_cache_fetch(state: Arc<AppState>, force: bool, autostart_after: bool) {
+    let running = state
+        .cache_status
+        .lock()
+        .ok()
+        .map(|g| g.get("state").and_then(|v| v.as_str()) == Some("running"))
+        .unwrap_or(false);
+    if running {
+        return;
+    }
+    let now = now_ms() as i64;
+    set_cache_status(
+        &state,
+        json!({
+            "state": "running",
+            "message": "正在拉取游戏缓存…",
+            "current": "",
+            "fetched": 0,
+            "force": force,
+            "startedAt": now,
+            "finishedAt": 0,
+            "error": Value::Null
+        }),
+    );
+    std::thread::spawn(move || {
+        let cache_dir = state.cfg.root.join("cache");
+        let st2 = state.clone();
+        let report = move |cur: &str, fetched: usize| {
+            set_cache_status(
+                &st2,
+                json!({
+                    "state": "running",
+                    "current": cur,
+                    "fetched": fetched,
+                    "message": format!("正在拉取游戏缓存：{}（已完成 {} 个）", cur, fetched)
+                }),
+            );
+        };
+        match fetch_entry_cache(&cache_dir, &report) {
+            Ok(n) => set_cache_status(
+                &state,
+                json!({
+                    "state": "done",
+                    "message": format!("游戏缓存已就绪（本次拉取 {} 个文件）", n),
+                    "current": "",
+                    "fetched": n,
+                    "finishedAt": now_ms() as i64,
+                    "error": Value::Null
+                }),
+            ),
+            Err(e) => {
+                eprintln!("[cache] 拉取失败: {}", e);
+                set_cache_status(
+                    &state,
+                    json!({
+                        "state": "error",
+                        "message": format!("游戏缓存拉取失败：{}", e),
+                        "current": "",
+                        "finishedAt": now_ms() as i64,
+                        "error": e
+                    }),
+                );
+            }
+        }
+        if autostart_after {
+            run_autostart(&state);
+        }
+    });
+}
+
 fn autostart_aliases(state: &AppState) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -1592,30 +1687,39 @@ fn open_browser(url: &str) {
 
 fn main() {
     let cfg = Config::from_args();
+    let root_cache = cfg.root.join("cache");
+    let has_cache = root_cache.join("index.html").exists();
     let state = Arc::new(AppState {
         cfg,
         managed: Mutex::new(HashMap::new()),
         inst_lock: Mutex::new(()),
+        cache_status: Mutex::new(json!({
+            "state": "idle",
+            "message": if has_cache { "游戏缓存已就绪" } else { "尚未拉取游戏缓存" },
+            "current": "",
+            "fetched": 0,
+            "startedAt": 0,
+            "finishedAt": 0,
+            "error": Value::Null
+        })),
     });
-    // 没有 Node 环境时：cache/index.html 缺失或显式 --fetch-cache 时由 Rust 拉取游戏入口缓存
+    // 没有 Node/curl：cache/index.html 缺失或显式 --fetch-cache 时由 Rust 拉取游戏入口缓存
     let cache_dir = state.cfg.root.join("cache");
-    let need_fetch = state.cfg.fetch_cache
-        || state.cfg.fetch_cache_only
-        || (!state.cfg.no_auto_fetch_cache && !cache_dir.join("index.html").exists());
-    if need_fetch {
-        match fetch_entry_cache(&cache_dir) {
-            Ok(()) => {}
+    if state.cfg.fetch_cache_only {
+        let report = |cur: &str, fetched: usize| {
+            println!("[cache] ({}): {}", fetched, cur);
+        };
+        match fetch_entry_cache(&cache_dir, &report) {
+            Ok(_) => {}
             Err(e) => {
                 eprintln!("[cache] 拉取失败: {}", e);
-                if state.cfg.fetch_cache_only {
-                    std::process::exit(1);
-                }
+                std::process::exit(1);
             }
         }
-        if state.cfg.fetch_cache_only {
-            return;
-        }
+        return;
     }
+    let need_fetch_background = state.cfg.fetch_cache
+        || (!state.cfg.no_auto_fetch_cache && !cache_dir.join("index.html").exists());
     let bind = format!("{}:{}", state.cfg.host, state.cfg.port);
     let listener = match TcpListener::bind(&bind) {
         Ok(l) => l,
@@ -1635,7 +1739,12 @@ fn main() {
         path_str(&state.cfg.accounts_dir),
         path_str(&state.cfg.rust_bin)
     );
-    run_autostart(&state);
+    if need_fetch_background {
+        // 先把管理页放出，后台拉取缓存并在首页展示进度；拉取完成后自动启动账号
+        start_cache_fetch(state.clone(), state.cfg.fetch_cache, true);
+    } else {
+        run_autostart(&state);
+    }
     if state.cfg.open_browser {
         let url = format!("http://{}:{}/", state.cfg.host, state.cfg.port);
         std::thread::spawn(move || {

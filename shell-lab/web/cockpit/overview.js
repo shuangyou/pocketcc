@@ -177,6 +177,80 @@
     refresh();
   });
 
+  var cacheStatusEl = document.getElementById('cache-status');
+  var cacheRefreshBtn = document.getElementById('cache-refresh');
+  var cachePollTimer = 0;
+  function renderCacheStatus(j) {
+    if (!cacheStatusEl) return;
+    if (!j || !j.ok) {
+      cacheStatusEl.textContent = '游戏缓存：状态不可用';
+      cacheStatusEl.className = 'sub';
+      return;
+    }
+    var state = j.state || 'idle';
+    if (state === 'running') {
+      cacheStatusEl.textContent =
+        '游戏缓存：拉取中 · ' +
+        (j.current || 'index.html') +
+        '（已完成 ' +
+        (j.fetched || 0) +
+        ' 个文件）';
+      cacheStatusEl.className = 'sub';
+    } else if (state === 'done') {
+      cacheStatusEl.textContent = j.message || '游戏缓存：已就绪';
+      cacheStatusEl.className = 'sub ok';
+    } else if (state === 'error') {
+      cacheStatusEl.textContent = j.message || '游戏缓存：拉取失败';
+      cacheStatusEl.className = 'sub err';
+    } else {
+      cacheStatusEl.textContent = j.hasCache
+        ? '游戏缓存：已就绪'
+        : '游戏缓存：尚未拉取（缺失 cache/index.html）';
+      cacheStatusEl.className = j.hasCache ? 'sub ok' : 'sub err';
+    }
+  }
+  function loadCacheStatus() {
+    fetch('/api/cache/status')
+      .then(function (r) {
+        return r.ok ? r.json() : null;
+      })
+      .then(function (j) {
+        renderCacheStatus(j);
+        clearTimeout(cachePollTimer);
+        if (j && j.state === 'running') {
+          cachePollTimer = setTimeout(loadCacheStatus, 1000);
+        }
+      })
+      .catch(function () {
+        renderCacheStatus(null);
+      });
+  }
+  if (cacheRefreshBtn) {
+    cacheRefreshBtn.addEventListener('click', function () {
+      cacheRefreshBtn.disabled = true;
+      fetch('/api/cache/fetch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ force: true }),
+      })
+        .then(function (r) {
+          return r.ok ? r.json() : null;
+        })
+        .then(function (j) {
+          renderCacheStatus(j);
+          clearTimeout(cachePollTimer);
+          cachePollTimer = setTimeout(loadCacheStatus, 800);
+        })
+        .catch(function () {
+          renderCacheStatus(null);
+        })
+        .finally(function () {
+          cacheRefreshBtn.disabled = false;
+        });
+    });
+  }
+  loadCacheStatus();
+
   var importBtn = document.getElementById('import-plugin');
   var importBox = document.getElementById('import-box');
   var importFolder = document.getElementById('import-folder');

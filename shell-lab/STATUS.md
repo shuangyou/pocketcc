@@ -608,3 +608,11 @@ node scripts/boot.mjs 20000 --net --ws \
   - 本地 full CI 曾因 `node --test` 自动发现 `shell-lab/rust/test-dashcam.mjs` 与 `test-updater.mjs` 并行占 7392 端口失败，已重命名为 `dashcam-selftest.mjs` / `updater-selftest.mjs`（手动运行），并清理临时 test 脚本；本地 full CI 9/9 PASS；
   - 注意：GitHub 远端 `origin` 尚未推送 `feat/shell-lab-rust` 分支，云端 Actions 暂无运行记录；推送后 matrix 自动构建。
 - **未推送/待办**：分支 `feat/shell-lab-rust` 待手动 `git push -u origin feat/shell-lab-rust`；云端 Actions 首次运行需确认 Linux/Windows 均成功（本地未实际跑 GitHub runner）；Docker 纯 Rust 镜像未实际 docker build 验证。
+
+### 2027-01-02 · 去 curl/Node 依赖：纯 Rust HTTP 客户端 + 首页缓存拉取状态
+
+- **纯 Rust HTTP/HTTPS 客户端**（`rust/src/http_client.rs`，基于 `std TcpStream` + `native-tls`）：支持 GET/POST、重定向、Content-Length/chunked；替换 `shell-host` 的 `op_host_curl` / 更新下载 / dashcam POST 及 Rust cockpit 的缓存下载，不再依赖外部 `curl`/`curl.exe`；Windows 用系统 TLS（schannel），Linux 走 OpenSSL（`libssl3`）。
+- **Rust 版游戏缓存拉取**（`pocketcc-cockpit`）：`--fetch-cache-only` / `--fetch-cache` / `--no-fetch-cache`；cache/index.html 缺失时启动自动拉取 `index.html`/脚本/settings/jsList/bundleVers 到 `cache/`，实测纯 Rust TLS 下载 21 个文件 / 53.3MB 成功（与 `fetch-entry.mjs` 同布局）。
+- **首页缓存状态提示**：工具栏新增「游戏缓存：…」状态与「刷新游戏缓存」按钮；`GET /api/cache/status` 返回 `state/current/fetched/hasCache/message`，`POST /api/cache/fetch {force}` 后台拉取并轮询显示进度；拉取完成后自动执行 autostart（首次无 cache 启动时为后台拉取，页面可见进度）。
+- **厂家更新**：启动仅在 cache/index.html 缺失时自动拉取，不会每次检查更新；游戏更新后点「刷新游戏缓存」或执行 `--fetch-cache-only` 刷新 index.html 并按新 hash 拉取新增脚本/配置（旧 hash 文件保留无害）。
+- **发布产物**：artifact 无需 Node / curl；仍需账号凭证（首次通过 `/accounts` 导入或复制 `accounts/`）；Windows 直接运行 `pocketcc-cockpit.exe` 即可自动补齐 cache。

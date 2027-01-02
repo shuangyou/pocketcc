@@ -1679,6 +1679,7 @@ dependencies = [
  "anyhow",
  "base64",
  "deno_core",
+ "native-tls",
  "p256",
  "regex",
  "serde_json",

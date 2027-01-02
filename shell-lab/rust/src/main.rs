@@ -1,5 +1,7 @@
 use deno_core::*;
 use deno_core::convert::Uint8Array;
+#[path = "http_client.rs"]
+mod http_client;
 
 #[op2]
 #[string]
@@ -39,35 +41,23 @@ fn op_host_log(#[string] text: String, is_err: bool) {
     }
 }
 
-fn curl_bin() -> &'static str {
-    if cfg!(windows) {
-        "curl.exe"
-    } else {
-        "curl"
-    }
-}
-
 #[op2(fast)]
 fn op_host_curl(#[string] url: String, #[string] out_path: String) -> f64 {
-    let cmd_out = std::process::Command::new(curl_bin())
-        .arg("-s")
-        .arg("-L")
-        .arg("--max-time")
-        .arg("15")
-        .arg("-o")
-        .arg(&out_path)
-        .arg("-w")
-        .arg("%{http_code}")
-        .arg(&url)
-        .output();
-    let status: f64 = match cmd_out {
-        Ok(out) => match String::from_utf8(out.stdout) {
-            Ok(s) => s.trim().parse().unwrap_or_default(),
-            Err(_) => 0.0,
-        },
-        Err(_) => 0.0,
-    };
-    status
+    match http_client::request("GET", &url, &[], None) {
+        Ok(r) => {
+            if !out_path.is_empty() {
+                if let Some(parent) = std::path::Path::new(&out_path).parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&out_path, &r.body);
+            }
+            r.status as f64
+        }
+        Err(e) => {
+            eprintln!("[http] GET {} failed: {}", url, e);
+            0.0
+        }
+    }
 }
 
 #[op2]
@@ -520,22 +510,12 @@ fn verify_ecdsa(ver: &str, sha: &str, sig_b64: &str, pubkey_b64: &str) -> bool {
     vk.verify_prehash(digest.as_slice(), &sig).is_ok()
 }
 
-fn curl_fetch(url: &str, out_path: &str, max_time: u32) -> Result<u16, String> {
-    let out = std::process::Command::new(curl_bin())
-        .arg("-s")
-        .arg("-L")
-        .arg("--max-time")
-        .arg(max_time.to_string())
-        .arg("-o")
-        .arg(out_path)
-        .arg("-w")
-        .arg("%{http_code}")
-        .arg(url)
-        .output()
-        .map_err(|e| format!("spawn curl failed: {}", e))?;
-    let code_txt = String::from_utf8_lossy(&out.stdout).to_string();
-    let status: u16 = code_txt.trim().parse().unwrap_or(0);
-    Ok(status)
+fn curl_fetch(url: &str, out_path: &str, _max_time: u32) -> Result<u16, String> {
+    let r = http_client::request("GET", url, &[], None)?;
+    if let Err(e) = std::fs::write(out_path, &r.body) {
+        return Err(format!("write {} failed: {}", out_path, e));
+    }
+    Ok(r.status)
 }
 
 fn cmp_ver(a: &str, b: &str) -> i32 {
@@ -737,7 +717,6 @@ static UPDATE_PUBKEY_G: OnceLock<String> = OnceLock::new();
 static UPDATE_CHANNEL_G: OnceLock<String> = OnceLock::new();
 static UPDATE_INTERVAL_G: OnceLock<u64> = OnceLock::new();
 static PROC_START: OnceLock<std::time::Instant> = OnceLock::new();
-static DASHCAM_SEQ: AtomicU32 = AtomicU32::new(1);
 
 fn update_state_json() -> Value {
     let dir = UPDATE_DIR_G.get().cloned().unwrap_or_default();
@@ -770,34 +749,19 @@ fn op_host_dashcam_post(port: u32, #[string] path: String, #[string] headers_jso
     }
     let clean_path = if path == "log" { "log" } else { "ingest" };
     let url = format!("http://127.0.0.1:{}/{}", port, clean_path);
-    let seq = DASHCAM_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_body = std::env::temp_dir().join(format!("pcc-dashcam-{}-{}.ndjson", std::process::id(), seq));
-    let tmp_out = std::env::temp_dir().join(format!("pcc-dashcam-{}-{}.out", std::process::id(), seq));
-    if std::fs::write(&tmp_body, body.as_bytes()).is_err() {
-        return 0.0;
-    }
-    let mut cmd = std::process::Command::new(curl_bin());
-    cmd.arg("-s").arg("-L").arg("--max-time").arg("10");
-    cmd.arg("-X").arg("POST");
+    let mut headers: Vec<(String, String)> = Vec::new();
     if let Ok(v) = serde_json::from_str::<Value>(&headers_json) {
         if let Some(obj) = v.as_object() {
             for (k, val) in obj {
                 let sv = val.as_str().map(|s| s.to_string()).unwrap_or_else(|| val.to_string());
-                cmd.arg("-H").arg(format!("{}: {}", k, sv));
+                headers.push((k.clone(), sv));
             }
         }
     }
-    cmd.arg("--data-binary").arg(format!("@{}", tmp_body.to_string_lossy()));
-    cmd.arg("-o").arg(&tmp_out);
-    cmd.arg("-w").arg("%{http_code}");
-    cmd.arg(&url);
-    let status = match cmd.output() {
-        Ok(out) => String::from_utf8_lossy(&out.stdout).trim().parse::<f64>().unwrap_or(0.0),
+    match http_client::request("POST", &url, &headers, Some(body.as_bytes())) {
+        Ok(r) => r.status as f64,
         Err(_) => 0.0,
-    };
-    let _ = std::fs::remove_file(&tmp_body);
-    let _ = std::fs::remove_file(&tmp_out);
-    status
+    }
 }
 
 fn main() {
